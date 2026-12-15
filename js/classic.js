@@ -202,6 +202,45 @@
     return { game: g, headers: headers };
   };
 
+  /* ---------------- coaching ---------------- */
+  var COACH_VAL = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
+  // Position as if the opponent of `seat` were to move.
+  P._opponentView = function (seat) {
+    var parts = this.chess.fen().split(' ');
+    parts[1] = seat === 0 ? 'b' : 'w';
+    parts[3] = '-';
+    var c = new ChessJS.Chess();
+    c.load(parts.join(' '), { skipValidation: true });
+    return c;
+  };
+  // Captures the opponent could make against `seat`'s pieces, with material gain.
+  P.threatsAgainst = function (seat) {
+    var c = this._opponentView(seat), us = seat === 0 ? 'w' : 'b', res = [];
+    var moves;
+    try { moves = c.moves({ verbose: true }); } catch (e) { return res; }
+    moves.forEach(function (m) {
+      if (!m.captured || m.captured === 'k') return;
+      c.move(m);
+      var defended = c.isAttacked(m.to, us);
+      c.undo();
+      var gain = defended ? COACH_VAL[m.captured] - COACH_VAL[m.piece] : COACH_VAL[m.captured];
+      if (gain > 0) res.push({ from: xy(m.from), to: xy(m.to), attacker: m.piece, victim: m.captured, gain: gain });
+    });
+    return res.sort(function (a, b) { return b.gain - a.gain || COACH_VAL[a.attacker] - COACH_VAL[b.attacker]; });
+  };
+  // A move by the opponent of `seat` that would checkmate immediately.
+  P.mateThreat = function (seat) {
+    var c = this._opponentView(seat), found = null;
+    var moves;
+    try { moves = c.moves({ verbose: true }); } catch (e) { return null; }
+    for (var i = 0; i < moves.length && !found; i++) {
+      c.move(moves[i]);
+      if (c.isCheckmate()) found = { from: xy(moves[i].from), to: xy(moves[i].to), san: moves[i].san };
+      c.undo();
+    }
+    return found;
+  };
+
   /* ------------------------------------------------------------------ */
   /*  Engine: negamax + alpha-beta + quiescence on chess.js internals    */
   /* ------------------------------------------------------------------ */

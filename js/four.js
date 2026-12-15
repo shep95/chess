@@ -509,6 +509,30 @@
     return g;
   };
 
+  /* ---------- coaching ---------- */
+  // Captures enemies of `seat` could make right now against its live pieces.
+  // gain = material lost if the capture happens (minus recapture value).
+  var COACH_VAL = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
+  P.threatsAgainst = function (seat) {
+    var s = this.state, self = this, res = [];
+    for (var o = 0; o < 4; o++) {
+      if (!s.alive[o] || !this.isEnemy(seat, o)) continue;
+      this._legalMoves(s.board, o).forEach(function (m) {
+        var v = m.captured;
+        if (!v || v.d || v.o !== seat || v.t === 'k') return;
+        var attacker = s.board[idx(m.from[0], m.from[1])];
+        var b2 = self._apply(s.board, m);
+        var defenders = self._attackedBy(b2, m.to[0], m.to[1], o, false).filter(function (d) {
+          return d === seat || (self.mode === 'teams' && team(d) === team(seat));
+        });
+        var vv = v.pq ? 1 : COACH_VAL[v.t], av = attacker.pq ? 1 : COACH_VAL[attacker.t];
+        var gain = defenders.length ? vv - av : vv;
+        if (gain > 0) res.push({ from: m.from, to: m.to, attacker: attacker.t, attackerSeat: o, victim: v.t, gain: gain });
+      });
+    }
+    return res.sort(function (a, b) { return b.gain - a.gain || COACH_VAL[a.attacker] - COACH_VAL[b.attacker]; });
+  };
+
   /* ---------- simple bot ---------- */
   // One-ply search with safety checks: grabs material, avoids hanging
   // pieces, likes checks, promotions and central squares.

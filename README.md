@@ -37,6 +37,13 @@ It is plain HTML/CSS/JS with no build step and no dependencies to install.
 - Promotion picker, captured pieces and material difference (Classic). Live scoreboard (Four Kingdoms).
 - Step through any game move by move, during play or after it ends.
 
+**Special features**
+- **Coach mode** (turn on per player): right after a move that leaves a piece hanging or allows mate in one, the coach explains the danger, makes it glow red on the board, and offers a free take-back (3 per game). Good for kids and new players.
+- **Fog of war** (any mode): you only see your own pieces and the squares they can reach. Other players' moves show as •••. The hand-off screen hides the board between turns, and partners share vision in Alliance.
+- **Partner whispers** (Alliance): seal a secret note for your partner. It opens only on their turn, after the hand-off.
+- **Rivalries**: head-to-head records between named players ("Ana leads Ben 12–9"), shown at setup, at game start, after each game and on the Players screen.
+- **Story of the game**: every finished game gets a short written recap (first blood, fallen queens, checks, promotions, comebacks, eliminations, the final blow), kept in History.
+
 **Customisation (stored locally)**
 - 7 board themes: Walnut, Honey Gold, Mahogany, Ebony & Gold, Espresso, Sandstone, High contrast.
 - Piece styles: *Gilded* (gradient with a gold rim) or *Flat classic*. Every seat can pick **any piece colour**.
@@ -65,6 +72,7 @@ css/style.css         golden-brown design system, board themes, responsive layou
 js/vendor/chess.js    chess.js 1.4.0 (BSD-2-Clause): classic move generation & rules
 js/classic.js         1v1 adapter around chess.js + alpha-beta computer opponent
 js/four.js            four-player / teams rules engine + bot (written for this project)
+js/insight.js         story-of-the-game recaps and fog-of-war vision
 js/board.js           board renderer: 8×8 and 14×14, rotation, tap & drag
 js/pieces.js          recolourable piece artwork (cburnett set), gilded/flat styles
 js/sound.js           synthesized sounds (Web Audio, no audio files)
@@ -80,6 +88,7 @@ I surveyed popular chess apps (lichess, chess.com, and pass-and-play and four-pl
 
 Good next steps:
 
+1. ~~Coach, fog of war, partner whispers, rivalries, story of the game~~ (done)
 1. **Chess960 / Fischer Random:** random back rank for 1v1. Needs a castling implementation for 960, because chess.js only handles standard castling.
 2. **Puzzles / daily tactic:** a bundled offline puzzle pack (for example a curated subset of the CC0 lichess puzzle database).
 3. **Stronger offline engine:** Stockfish compiled to WebAssembly (GPL) as an optional "Grandmaster" level and for post-game analysis with an evaluation bar.

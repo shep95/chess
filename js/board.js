@@ -105,7 +105,9 @@
     var n = this.n, self = this;
     this.squares.forEach(function (d) {
       if (!d) return;
-      d.classList.remove('last', 'sel', 'check', 'target', 'cap', 'hint');
+      d.classList.remove('last', 'sel', 'check', 'target', 'cap', 'hint', 'threat');
+      if (view.fog) d.classList.toggle('fog', !view.fog(+d.dataset.x, +d.dataset.y));
+      else d.classList.remove('fog');
     });
     function mark(xy, cls) {
       if (!xy) return;
@@ -116,6 +118,7 @@
     (view.checks || []).forEach(function (k) { mark(k, 'check'); });
     if (view.selected) mark(view.selected, 'sel');
     if (view.hint) { mark(view.hint.from, 'hint'); mark(view.hint.to, 'hint'); }
+    (view.threats || []).forEach(function (t) { mark(t, 'threat'); });
     (view.targets || []).forEach(function (t) {
       mark(t.to, 'target');
       if (t.capture) mark(t.to, 'cap');
@@ -131,6 +134,7 @@
         if (!this.isValid(x, y)) continue;
         var p = view.pieceAt(x, y);
         if (!p) continue;
+        if (view.hidePiece && view.hidePiece(x, y, p)) continue;
         var e = document.createElement('div');
         e.className = 'piece' + (p.dead ? ' dead' : '') + (view.movable && view.movable(p) ? ' mine' : '');
         e.style.width = e.style.height = size + '%';

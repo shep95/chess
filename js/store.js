@@ -6,6 +6,7 @@
   var KEY_SAVE = 'aurum.save.v1';
   var KEY_ARCHIVE = 'aurum.archive.v1';
   var KEY_SETUP = 'aurum.setup.v1';
+  var KEY_H2H = 'aurum.rivalries.v1';
 
   var DEFAULTS = {
     boardTheme: 'walnut',
@@ -92,7 +93,41 @@
       delete all[name.trim().toLowerCase()];
       write(KEY_STATS, all);
     },
-    clearStats: function () { localStorage.removeItem(KEY_STATS); },
+    clearStats: function () { localStorage.removeItem(KEY_STATS); localStorage.removeItem(KEY_H2H); },
+
+    // Head-to-head rivalries between named human players.
+    recordRivalry: function (nameA, nameB, outcome) { // outcome: 'a' | 'b' | 'draw'
+      var a = (nameA || '').trim(), b = (nameB || '').trim();
+      if (!a || !b || a.toLowerCase() === b.toLowerCase()) return;
+      var swap = a.toLowerCase() > b.toLowerCase();
+      if (swap) { var t = a; a = b; b = t; outcome = outcome === 'a' ? 'b' : outcome === 'b' ? 'a' : 'draw'; }
+      var all = read(KEY_H2H, {});
+      var key = a.toLowerCase() + '|' + b.toLowerCase();
+      var r = all[key] || { a: a, b: b, aw: 0, bw: 0, d: 0 };
+      r.a = a; r.b = b;
+      if (outcome === 'a') r.aw++; else if (outcome === 'b') r.bw++; else r.d++;
+      r.last = Date.now();
+      all[key] = r;
+      write(KEY_H2H, all);
+    },
+    rivalry: function (nameA, nameB) {
+      var a = (nameA || '').trim().toLowerCase(), b = (nameB || '').trim().toLowerCase();
+      if (!a || !b || a === b) return null;
+      var all = read(KEY_H2H, {});
+      return all[a < b ? a + '|' + b : b + '|' + a] || null;
+    },
+    rivalries: function () {
+      var all = read(KEY_H2H, {});
+      return Object.keys(all).map(function (k) { return all[k]; }).sort(function (x, y) { return (y.last || 0) - (x.last || 0); });
+    },
+    rivalryText: function (r) {
+      if (!r) return '';
+      var total = r.aw + r.bw + r.d;
+      var draws = r.d ? ' (' + r.d + ' draw' + (r.d > 1 ? 's' : '') + ')' : '';
+      if (r.aw === r.bw) return r.a + ' and ' + r.b + ' are level ' + r.aw + '–' + r.bw + draws + ' after ' + total + ' game' + (total > 1 ? 's' : '');
+      var lead = r.aw > r.bw;
+      return (lead ? r.a : r.b) + ' leads ' + (lead ? r.b : r.a) + ' ' + Math.max(r.aw, r.bw) + '–' + Math.min(r.aw, r.bw) + draws;
+    },
 
     // Auto-saved game in progress.
     saveGame: function (data) { write(KEY_SAVE, data); },
@@ -113,7 +148,7 @@
       return JSON.stringify({
         app: 'aurum-chess', version: 1, exported: new Date().toISOString(),
         settings: read(KEY_SETTINGS, {}), stats: read(KEY_STATS, {}),
-        archive: read(KEY_ARCHIVE, []), setup: read(KEY_SETUP, {})
+        archive: read(KEY_ARCHIVE, []), setup: read(KEY_SETUP, {}), rivalries: read(KEY_H2H, {})
       }, null, 2);
     },
     importAll: function (text) {
@@ -123,6 +158,7 @@
       if (d.stats) write(KEY_STATS, d.stats);
       if (d.archive) write(KEY_ARCHIVE, d.archive);
       if (d.setup) write(KEY_SETUP, d.setup);
+      if (d.rivalries) write(KEY_H2H, d.rivalries);
     }
   };
   root.Store = Store;

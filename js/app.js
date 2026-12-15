@@ -105,10 +105,10 @@
     return {
       mode: mode,
       players: m.seats.map(function (name, i) {
-        return { name: name, ctrl: 'human', color: colors[i] };
+        return { name: name, ctrl: 'human', color: colors[i], coach: false };
       }),
       time: 'none', customMin: 10, customInc: 5,
-      odds: 'none', promoRank: 8, winCondition: 'points'
+      odds: 'none', promoRank: 8, winCondition: 'points', fog: false, whispers: true
     };
   }
 
@@ -139,20 +139,23 @@
     list.innerHTML = '';
     s.players.forEach(function (p, i) {
       var row = h('div', { class: 'seat' });
-      if (mode === 'teams') {
-        row.appendChild(h('div', { class: 'team-badge' }, (i % 2 === 0 ? 'Team Sun' : 'Team Moon') + ' · ' + m.seats[i] + ' side'));
-      } else if (mode === 'ffa') {
-        row.appendChild(h('div', { class: 'team-badge' }, m.seats[i] + ' · ' + ['bottom', 'left', 'top', 'right'][i]));
-      } else {
-        row.appendChild(h('div', { class: 'team-badge' }, i === 0 ? 'White · moves first' : 'Black'));
+      var badgeText = mode === 'teams' ? (i % 2 === 0 ? 'Team Sun' : 'Team Moon') + ' · ' + m.seats[i] + ' side'
+        : mode === 'ffa' ? m.seats[i] + ' · ' + ['bottom', 'left', 'top', 'right'][i]
+        : (i === 0 ? 'White · moves first' : 'Black');
+      var badge = h('div', { class: 'team-badge' }, '<span>' + badgeText + '</span>');
+      if (p.ctrl === 'human') {
+        var cc = h('button', { class: 'coach-chip' + (p.coach ? ' on' : ''), title: 'Coach warns before blunders and offers a free take-back' }, (p.coach ? '✓ ' : '') + 'Coach');
+        cc.addEventListener('click', function () { p.coach = !p.coach; Sound.play('click'); renderSetup(); });
+        badge.appendChild(cc);
       }
+      row.appendChild(badge);
       var sw = h('label', { class: 'swatch', title: 'Piece colour' });
       var img = h('img', { alt: '', src: Pieces.url('k', p.color, S.pieceStyle) });
       var col = h('input', { type: 'color', value: p.color });
       col.addEventListener('input', function () { p.color = col.value; img.src = Pieces.url('k', p.color, S.pieceStyle); });
       sw.appendChild(col); sw.appendChild(img);
       var name = h('input', { type: 'text', value: p.name, maxlength: 24, list: 'profileNames', 'aria-label': 'Player name', autocomplete: 'off' });
-      name.addEventListener('input', function () { p.name = name.value; });
+      name.addEventListener('input', function () { p.name = name.value; renderRivals(); });
       name.addEventListener('focus', function () { name.select(); });
       var sel = h('select', { 'aria-label': 'Controller' });
       ctrlOptions(mode).forEach(function (o) {
@@ -168,10 +171,12 @@
         } else if (p.ctrl === 'human' && /Bot /.test(p.name)) {
           p.name = m.seats[i]; name.value = p.name;
         }
+        renderSetup();
       });
       row.appendChild(sw); row.appendChild(name); row.appendChild(sel);
       list.appendChild(row);
     });
+    renderRivals();
 
     var chips = $('#timeChips');
     chips.innerHTML = '';
@@ -198,6 +203,17 @@
       f.appendChild(sel);
       vo.appendChild(f);
     }
+    function toggleOpt(label, sub, key) {
+      var f = h('div', { class: 'field' });
+      f.appendChild(h('div', { class: 'lbl' }, '<span>' + label + '</span><small>' + sub + '</small>'));
+      var sw = h('label', { class: 'switch' });
+      var inp = h('input', { type: 'checkbox' });
+      inp.checked = !!s[key];
+      inp.addEventListener('change', function () { s[key] = inp.checked; Sound.play('click'); });
+      sw.appendChild(inp); sw.appendChild(h('span'));
+      f.appendChild(sw);
+      vo.appendChild(f);
+    }
     if (mode === 'classic') {
       selectField('Handicap', 'White plays without a piece (for uneven skill levels)',
         [['none', 'None'], ['pawn', 'Pawn odds'], ['knight', 'Knight odds'], ['rook', 'Rook odds'], ['queen', 'Queen odds']],
@@ -209,10 +225,24 @@
         selectField('Winner', 'How the game is decided',
           [['points', 'Most points'], ['survival', 'Last king standing']], s.winCondition, function (v) { s.winCondition = v; });
       } else {
+        toggleOpt('Partner whispers', 'Leave a sealed note for your partner. Only they can open it on their turn.', 'whispers');
         vo.appendChild(h('p', { class: 'muted', style: 'margin:8px 0 0;font-size:13px' },
           'Partners sit opposite each other: <b>Red + Yellow</b> (Team Sun) vs <b>Blue + Green</b> (Team Moon). Checkmate either enemy king to win.'));
       }
     }
+    toggleOpt('Fog of war', 'You only see squares your own pieces can reach' + (mode === 'teams' ? ' (shared with your partner)' : '') + '. The hand-off screen turns on automatically.', 'fog');
+  }
+
+  function renderRivals() {
+    var box = $('#rivalBox');
+    if (!box || !app.setupDraft) return;
+    var ps = app.setupDraft.players.filter(function (p) { return p.ctrl === 'human' && p.name.trim(); });
+    var out = [];
+    for (var i = 0; i < ps.length; i++) for (var j = i + 1; j < ps.length; j++) {
+      var r = Store.rivalry(ps[i].name, ps[j].name);
+      if (r) out.push(Store.rivalryText(r));
+    }
+    box.innerHTML = out.slice(0, 4).map(function (t) { return '<div class="rivalry">⚔ <span>' + esc(t) + '</span></div>'; }).join('');
   }
 
   function timeSpec(s) {
@@ -241,9 +271,13 @@
   function gameOver() { return app.game.isOver(); }
   function gameResult() { return isFour() ? app.game.state.result : app.game.result(); }
 
-  function newGame(setup, savedGame, savedClocks) {
+  function newGame(setup, savedGame, savedClocks, extras) {
     cancelBot();
+    extras = extras || {};
     app.setup = setup;
+    app.whispers = extras.whispers || {};
+    app.coachLeft = extras.coachLeft || setup.players.map(function () { return 3; });
+    app.pendingCoach = null; app.threats = null; app.deliverAfterPass = null;
     if (savedGame) {
       app.game = savedGame.kind === 'four' ? FourGame.deserialize(savedGame) : ClassicGame.deserialize(savedGame);
     } else if (setup.mode === 'classic') {
@@ -267,7 +301,15 @@
     if (!app.finished) {
       startClock();
       afterTurnChange(true);
+      if (!savedGame) announceRivalry();
     }
+  }
+
+  function announceRivalry() {
+    var hs = humanSeats();
+    if (hs.length !== 2) return;
+    var r = Store.rivalry(seatName(hs[0]), seatName(hs[1]));
+    if (r) setTimeout(function () { toast('⚔ ' + Store.rivalryText(r), 2400); }, 350);
   }
 
   function desiredRotation(initial) {
@@ -306,11 +348,152 @@
     renderAll();
     if (!isHuman(turn)) { scheduleBot(); return; }
     var humans = humanSeats();
-    if (!initial && S.passScreen && humans.length >= 2 && app.lastMover !== null && app.lastMover !== turn) {
+    var wantPass = (S.passScreen || app.setup.fog) && humans.length >= 2;
+    if (wantPass && (!initial ? app.lastMover !== null && app.lastMover !== turn : app.setup.fog)) {
+      if (app.whispers[turn]) app.deliverAfterPass = turn;
       showPass(turn);
-    } else if (!initial && humans.length >= 2) {
-      Sound.play('turn');
+    } else {
+      if (!initial && humans.length >= 2) Sound.play('turn');
+      if (app.whispers[turn]) setTimeout(function () { deliverWhisper(turn); }, 250);
     }
+  }
+
+  /* ---------------- whispers (Alliance) ---------------- */
+  function partnerOf(seat) { return (seat + 2) % 4; }
+  function canWhisper() {
+    if (!app.game || app.setup.mode !== 'teams' || !app.setup.whispers || gameOver()) return false;
+    var t = app.game.turn(), p = partnerOf(t);
+    return isHuman(t) && isHuman(p) && alive(p) && app.review === null;
+  }
+  var WHISPERS = ['Watch your king!', 'Attack ' , 'Trade queens', 'Defend me', 'Push your pawns', 'I have a plan, hold on', 'Go for checkmate', 'Careful, it\'s a trap'];
+  function openWhisper() {
+    if (!canWhisper()) return;
+    var from = app.game.turn(), to = partnerOf(from);
+    var body = h('div');
+    body.appendChild(h('p', { class: 'muted', style: 'margin-top:0' }, 'Only <b style="color:' + seatColor(to) + '">' + esc(seatName(to)) + '</b> can open this, at the start of their turn.'));
+    var input = h('input', { class: 'txt', type: 'text', maxlength: 90, placeholder: 'Write a secret note…' });
+    var quick = h('div', { class: 'quick' });
+    var enemies = [0, 1, 2, 3].filter(function (s) { return s % 2 !== from % 2 && alive(s); });
+    WHISPERS.forEach(function (w) {
+      var list = w === 'Attack ' ? enemies.map(function (e) { return 'Attack ' + seatName(e); }) : [w];
+      list.forEach(function (txt) {
+        quick.appendChild(h('button', { class: 'chip', onclick: function () { input.value = txt; input.focus(); } }, esc(txt)));
+      });
+    });
+    body.appendChild(quick);
+    body.appendChild(input);
+    var row = h('div', { class: 'btn-row' });
+    row.appendChild(h('button', { class: 'ghost', onclick: closeModal }, 'Cancel'));
+    row.appendChild(h('button', { class: 'primary', onclick: function () {
+      var t = input.value.trim();
+      if (!t) { input.focus(); return; }
+      app.whispers[to] = { from: from, text: t };
+      persist();
+      closeModal();
+      toast('Whisper sealed for ' + seatName(to), 1400);
+      Sound.play('promote');
+    } }, 'Seal it'));
+    body.appendChild(row);
+    openModal('Whisper to your partner', body);
+    setTimeout(function () { input.focus(); }, 50);
+  }
+  function deliverWhisper(seat) {
+    var w = app.whispers[seat];
+    if (!w || gameOver()) return;
+    var body = h('div', { class: 'envelope' });
+    var seal = h('div', { class: 'seal' }, esc(seatName(w.from).charAt(0).toUpperCase()));
+    body.appendChild(seal);
+    body.appendChild(h('p', { class: 'muted', style: 'margin:0' }, 'A sealed whisper from <b style="color:' + seatColor(w.from) + '">' + esc(seatName(w.from)) + '</b>.<br>For ' + esc(seatName(seat)) + '\'s eyes only.'));
+    var msg = h('div', { class: 'msg hidden' }, '“' + esc(w.text) + '”');
+    body.appendChild(msg);
+    var btn = h('button', { class: 'primary big', style: 'margin-top:16px' }, 'Break the seal');
+    btn.addEventListener('click', function () {
+      if (msg.classList.contains('hidden')) {
+        msg.classList.remove('hidden'); seal.textContent = '✉'; btn.textContent = 'Got it';
+        Sound.play('click');
+      } else closeModal();
+    });
+    body.appendChild(btn);
+    delete app.whispers[seat];
+    persist();
+    openModal('Whisper', body);
+  }
+
+  /* ---------------- coach ---------------- */
+  var PNAME = { p: 'pawn', n: 'knight', b: 'bishop', r: 'rook', q: 'queen', k: 'king' };
+  function coachOn(seat) { return isHuman(seat) && !!app.setup.players[seat].coach; }
+  function coachScan(seat) {
+    return {
+      threats: app.game.threatsAgainst(seat),
+      mate: isFour() ? null : app.game.mateThreat(seat)
+    };
+  }
+  function sqName(xy) { return 'abcdefghijklmn'[xy[0]] + (xy[1] + 1); }
+  function coachVerdict(seat, before, after) {
+    if (after.mate && !before.mate) {
+      return { squares: [after.mate.from, after.mate.to],
+        text: 'Careful! After this move your opponent can checkmate you right away with <b>' + esc(after.mate.san) + '</b>.' };
+    }
+    var a = after.threats[0], maxB = before.threats.length ? before.threats[0].gain : 0;
+    if (a && a.gain >= 2 && a.gain > maxB) {
+      var by = isFour() ? seatName(a.attackerSeat) + '\'s ' : 'the ';
+      var free = a.gain >= ({ p: 1, n: 3, b: 3, r: 5, q: 9 })[a.victim];
+      return { squares: [a.from, a.to],
+        text: 'Your <b>' + PNAME[a.victim] + '</b> on ' + sqName(a.to) + ' can be taken by ' + by + PNAME[a.attacker] + ' on ' + sqName(a.from) +
+          (free ? ', and nothing defends it.' : '. You would lose about ' + a.gain + ' points of material.') };
+    }
+    return null;
+  }
+  function showCoach() {
+    var c = app.pendingCoach;
+    var seat = c.seat;
+    app.threats = c.squares;
+    renderBoard();
+    var body = h('div');
+    body.appendChild(h('div', { class: 'coach' }, '<div class="cap">🎓</div><div><p>' + c.text + '</p><p class="muted" style="font-size:13px">The danger is glowing red on the board.</p></div>'));
+    var row = h('div', { class: 'btn-row' });
+    var left = app.coachLeft[seat];
+    row.appendChild(h('button', { class: 'ghost', onclick: function () { closeModal(); } }, 'Keep my move'));
+    if (left > 0) row.appendChild(h('button', { class: 'primary', onclick: function () {
+      app.coachLeft[seat]--;
+      app.pendingCoach = null; app.modalClose = null;
+      $('#modal').classList.add('hidden');
+      app.threats = null;
+      app.game.undo();
+      app.finished = gameOver();
+      app.lastMover = null;
+      persist();
+      renderAll();
+      afterTurnChange(true);
+      toast('Taken back · ' + app.coachLeft[seat] + ' left', 1300);
+    } }, 'Take it back (' + left + ' left)'));
+    body.appendChild(row);
+    openModal('Coach · ' + seatName(seat), body, function () {
+      app.pendingCoach = null; app.threats = null;
+      renderBoard();
+      afterTurnChange(false);
+    });
+  }
+
+  /* ---------------- fog of war ---------------- */
+  var FWD4 = [[0, 1], [1, 0], [0, -1], [-1, 0]];
+  function fogSeats() {
+    if (!app.setup || !app.setup.fog || gameOver() || app.review !== null) return null;
+    var humans = humanSeats();
+    if (!humans.length) return null;
+    var t = app.game.turn(), v;
+    if (isHuman(t)) v = t;
+    else if (humans.length === 1) v = humans[0];
+    else if (app.lastMover !== null && isHuman(app.lastMover)) v = app.lastMover;
+    else v = humans[0];
+    var seats = [v];
+    if (app.setup.mode === 'teams') seats.push(partnerOf(v));
+    return seats;
+  }
+  function fogVision(seats) {
+    var g = app.game;
+    return Insight.vision({ size: g.size, isValid: function (x, y) { return g.isValid(x, y); }, pieceAt: function (x, y) { return g.pieceAt(x, y); } },
+      seats, function (s) { return isFour() ? FWD4[s] : (s === 0 ? [0, 1] : [0, -1]); });
   }
 
   /* ---------------- moves ---------------- */
@@ -357,6 +540,7 @@
     var g = app.game;
     var mover = g.turn();
     var piece = g.pieceAt(from[0], from[1]);
+    var coachBefore = coachOn(mover) ? coachScan(mover) : null;
     var rec = g.move(from, to, promo);
     if (!rec) { Sound.play('illegal'); return; }
     app.lastMover = mover;
@@ -375,6 +559,10 @@
     app.selected = null; app.targets = []; app.hint = null;
     playMoveSounds(rec, piece);
     announceEvents(rec);
+    if (coachBefore && !g.isOver()) {
+      var verdict = coachVerdict(mover, coachBefore, coachScan(mover));
+      if (verdict) { verdict.seat = mover; app.pendingCoach = verdict; }
+    }
     afterMove();
   }
 
@@ -404,7 +592,8 @@
 
   function afterMove() {
     persist();
-    if (gameOver()) { renderAll(); endGame(); return; }
+    if (gameOver()) { app.pendingCoach = null; renderAll(); endGame(); return; }
+    if (app.pendingCoach) { renderAll(); setTimeout(showCoach, 260); return; }
     afterTurnChange(false);
   }
 
@@ -496,8 +685,19 @@
       var outcome = r.draw ? 'draw' : r.winners.indexOf(i) >= 0 ? 'win' : 'loss';
       Store.recordResult(p.name, mode, outcome, isFour() && mode === 'ffa' ? { points: app.game.state.score[i] } : null);
     });
+    var hs = [];
+    app.setup.players.forEach(function (p, i) { if (p.ctrl === 'human') hs.push(i); });
+    for (var a1 = 0; a1 < hs.length; a1++) for (var b1 = a1 + 1; b1 < hs.length; b1++) {
+      var si = hs[a1], sj = hs[b1];
+      if (r.draw) { Store.recordRivalry(seatName(si), seatName(sj), 'draw'); continue; }
+      if (mode === 'teams' && si % 2 === sj % 2) continue; // partners
+      var wi = r.winners.indexOf(si) >= 0, wj = r.winners.indexOf(sj) >= 0;
+      if (wi && !wj) Store.recordRivalry(seatName(si), seatName(sj), 'a');
+      else if (wj && !wi) Store.recordRivalry(seatName(si), seatName(sj), 'b');
+    }
+    app.story = gameStory();
     Store.addToArchive({
-      date: Date.now(), mode: mode,
+      date: Date.now(), mode: mode, story: app.story,
       players: app.setup.players.map(function (p) { return { name: p.name, ctrl: p.ctrl, color: p.color }; }),
       result: resultText(r) + ' · ' + r.reason,
       score: isFour() ? app.game.state.score.slice() : null,
@@ -512,6 +712,26 @@
     setTimeout(showResult, 650);
   }
 
+  function movesLabel() {
+    var n = app.game.history.filter(function (x) { return !x.meta; }).length;
+    if (!isFour()) n = Math.ceil(n / 2);
+    return n + (n === 1 ? ' move' : ' moves');
+  }
+
+  function gameStory() {
+    return Insight.story({
+      kind: isFour() ? 'four' : 'classic', mode: app.setup.mode, history: app.game.history,
+      names: app.setup.players.map(function (p, i) { return seatName(i); }),
+      result: gameResult(), scores: isFour() ? app.game.state.score : null
+    });
+  }
+  function storyEl(lines) {
+    var d = h('div', { class: 'story' });
+    d.appendChild(h('h4', {}, 'The story of the game'));
+    lines.forEach(function (l) { d.appendChild(h('p', {}, esc(l))); });
+    return d;
+  }
+
   function showResult() {
     var r = gameResult();
     if (!r) return;
@@ -519,7 +739,7 @@
     var crownColor = r.draw ? '#d9a94e' : seatColor(r.winners[0]);
     body.appendChild(h('div', { class: 'result-hero' },
       '<div class="crown"><img alt="" style="width:64px;height:64px" src="' + Pieces.url('k', crownColor, S.pieceStyle) + '"></div>' +
-      '<h2>' + esc(resultText(r)) + '</h2><p>by ' + esc(r.reason) + ' · ' + app.game.plyCount() + ' moves</p>'));
+      '<h2>' + esc(resultText(r)) + '</h2><p>by ' + esc(r.reason) + ' · ' + movesLabel() + '</p>'));
     if (isFour()) {
       var rows = [0, 1, 2, 3].map(function (i) { return i; });
       if (app.setup.mode === 'ffa') rows.sort(function (a, b) { return app.game.state.score[b] - app.game.state.score[a]; });
@@ -530,6 +750,13 @@
           (app.setup.mode === 'teams' ? (i % 2 ? 'Moon' : 'Sun') : esc(st)) + '</td><td class="num">' + (app.setup.mode === 'ffa' ? app.game.state.score[i] : '') + '</td></tr>';
       });
       body.appendChild(h('div', {}, t + '</table>'));
+    }
+    body.appendChild(storyEl(app.story || gameStory()));
+    var hsr = humanSeats().length ? app.setup.players.map(function (p, i) { return i; }).filter(isHuman) : [];
+    for (var ia = 0; ia < hsr.length; ia++) for (var ib = ia + 1; ib < hsr.length; ib++) {
+      if (app.setup.mode === 'teams' && hsr[ia] % 2 === hsr[ib] % 2) continue;
+      var rv = Store.rivalry(seatName(hsr[ia]), seatName(hsr[ib]));
+      if (rv) body.appendChild(h('div', { class: 'rivalry' }, '⚔ <span>' + esc(Store.rivalryText(rv)) + '</span>'));
     }
     var row = h('div', { class: 'btn-row' });
     row.appendChild(h('button', { class: 'primary', onclick: function () { closeModal(); rematch(false); } }, 'Rematch'));
@@ -696,6 +923,15 @@
     v.selected = app.selected;
     v.targets = app.targets;
     v.hint = app.hint;
+    v.threats = app.threats;
+    var fs = fogSeats();
+    if (fs) {
+      var vis = fogVision(fs);
+      v.fog = vis.visible;
+      v.hidePiece = function (x, y, p) { return !p.dead && fs.indexOf(p.o) < 0 && !vis.visible(x, y); };
+      if (v.lastMove && !(vis.visible(v.lastMove.to[0], v.lastMove.to[1]) || fs.indexOf(app.game.pieceAt(v.lastMove.to[0], v.lastMove.to[1]) ? app.game.pieceAt(v.lastMove.to[0], v.lastMove.to[1]).o : -1) >= 0)) v.lastMove = null;
+      v.checks = v.checks.filter(function (k) { return vis.visible(k[0], k[1]); });
+    }
     v.movable = function (p) { return !gameOver() && p.o === turn && isHuman(turn) && app.review === null; };
     if (app.animNext && app.animNext !== 'none') { v.animate = app.animNext; }
     app.animNext = null;
@@ -742,6 +978,8 @@
     $('#gHint').disabled = over || !isHuman(g.turn());
     $('#gDraw').disabled = over;
     $('#gResign').disabled = over || !humanSeats().length;
+    $('#gWhisper').classList.toggle('hidden', !(app.setup.mode === 'teams' && app.setup.whispers));
+    $('#gWhisper').disabled = !canWhisper();
     var n = g.plyCount(), cur = app.review === null ? n : app.review;
     $('#rvFirst').disabled = $('#rvPrev').disabled = cur <= 0;
     $('#rvNext').disabled = $('#rvLast').disabled = cur >= n;
@@ -812,9 +1050,11 @@
     ol.innerHTML = '';
     var hist = app.game.history;
     var cur = (app.review === null ? hist.length : app.review) - 1;
+    var fogged = fogSeats();
     function cell(rec, i) {
       var c = h('li', { class: 'mv' + (i === cur ? ' cur' : '') });
-      c.innerHTML = (isFour() ? '<i style="background:' + seatColor(rec.seat) + '"></i>' : '') + esc(rec.san);
+      var label = fogged && fogged.indexOf(rec.seat) < 0 && !rec.meta ? '•••' : rec.san;
+      c.innerHTML = (isFour() ? '<i style="background:' + seatColor(rec.seat) + '"></i>' : '') + esc(label);
       c.addEventListener('click', function () { enterReview(i + 1); });
       return c;
     }
@@ -907,6 +1147,7 @@
     if (app.clocks) sub += (sub ? ' · ' : '') + fmtClock(app.clocks[seat]) + ' left';
     sub = sub.replace(/^ · /, '');
     $('#passSub').textContent = sub;
+    $('#pass').classList.toggle('opaque', !!app.setup.fog);
     $('#pass').classList.remove('hidden');
     Sound.play('turn');
   }
@@ -956,6 +1197,7 @@
     if (!app.game) return;
     Store.saveGame({
       setup: app.setup, game: app.game.serialize(), clocks: app.clocks,
+      whispers: app.whispers, coachLeft: app.coachLeft,
       ply: app.game.plyCount(), finished: gameOver(), ts: Date.now()
     });
   }
@@ -963,7 +1205,7 @@
   function resume() {
     var saved = Store.loadGame();
     if (!saved) return;
-    try { newGame(saved.setup, saved.game, saved.clocks); }
+    try { newGame(saved.setup, saved.game, saved.clocks, { whispers: saved.whispers, coachLeft: saved.coachLeft }); }
     catch (e) { console.error(e); Store.clearGame(); toast('Saved game could not be restored', 1600); refreshHome(); }
   }
 
@@ -1191,6 +1433,11 @@
         });
       });
     }
+    var rivals = Store.rivalries();
+    if (rivals.length) {
+      body.appendChild(h('h4', {}, 'Rivalries'));
+      rivals.forEach(function (r) { body.appendChild(h('div', { class: 'rivalry' }, '⚔ <span>' + esc(Store.rivalryText(r)) + '</span>')); });
+    }
     openModal('Players', body);
   }
 
@@ -1216,6 +1463,14 @@
           enterReview(0);
         } catch (err) { toast('Could not open game', 1400); }
       } }, 'Replay'));
+      if (e.story && e.story.length) acts.appendChild(h('button', { class: 'chip', onclick: function () {
+        var b = h('div'); b.appendChild(storyEl(e.story));
+        var txt = e.story.join(' ');
+        var row = h('div', { class: 'btn-row' });
+        row.appendChild(h('button', { class: 'ghost', onclick: function () { if (navigator.clipboard) navigator.clipboard.writeText(txt); toast('Copied', 900); } }, 'Copy story'));
+        b.appendChild(row);
+        openModal('Story', b);
+      } }, 'Story'));
       it.appendChild(acts);
       body.appendChild(it);
     });
@@ -1262,6 +1517,12 @@
       '<ul><li>Partners sit opposite: <b>Red + Yellow</b> vs <b>Blue + Green</b>.</li>',
       '<li>You cannot capture your partner\'s pieces, and their pieces block yours.</li>',
       '<li>Checkmate either opponent to win for your team. Stalemate is a draw.</li></ul>',
+      '<h4>Special features</h4>',
+      '<ul><li><b>Coach</b> (turn on per player in setup): warns right after a move that leaves a piece hanging or allows mate in one, highlights the danger, and offers up to 3 free take-backs per game.</li>',
+      '<li><b>Fog of war</b>: you only see your own pieces and the squares they can move to or attack. Everything else is dark, and other players\' moves show as •••. The hand-off screen hides the board while the device changes hands. Normal check rules still apply.</li>',
+      '<li><b>Partner whispers</b> (Alliance): tap <i>Whisper</i> on your turn to seal a note for your partner. It opens only on their turn, after the hand-off.</li>',
+      '<li><b>Rivalries</b>: head-to-head records between named players, shown at setup and after each game.</li>',
+      '<li><b>Story of the game</b>: every finished game gets a short written recap, kept in History.</li></ul>',
       '<h4>Shortcuts</h4>',
       '<p><b>U</b> undo · <b>F</b> rotate board · <b>M</b> sound · <b>←/→</b> step through moves · <b>Esc</b> close</p>',
       '<h4>Credits</h4>',
@@ -1338,7 +1599,12 @@
     $('#rvPrev').addEventListener('click', function () { stepReview(-1); });
     $('#rvNext').addEventListener('click', function () { stepReview(1); });
     $('#rvLast').addEventListener('click', function () { if (gameOver()) enterReview(app.game.plyCount()); else exitReview(); });
-    $('#passGo').addEventListener('click', function () { hidePass(); Sound.play('click'); });
+    $('#passGo').addEventListener('click', function () {
+      hidePass(); Sound.play('click');
+      var s = app.deliverAfterPass; app.deliverAfterPass = null;
+      if (s !== null && s === app.game.turn()) setTimeout(function () { deliverWhisper(s); }, 200);
+    });
+    $('#gWhisper').addEventListener('click', openWhisper);
 
     $$('[data-close]').forEach(function (b) { b.addEventListener('click', closeModal); });
     $('#modal').addEventListener('click', function (e) { if (e.target === this) closeModal(); });
