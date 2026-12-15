@@ -38,18 +38,131 @@
   function write(key, value) {
     try { localStorage.setItem(key, JSON.stringify(value)); return true; } catch (e) { return false; }
   }
+  var BAD_KEYS = { __proto__: 1, constructor: 1, prototype: 1 };
+  function isObj(v) { return !!v && typeof v === 'object' && !Array.isArray(v); }
   function merge(a, b) {
     var out = JSON.parse(JSON.stringify(a));
+    if (!isObj(b)) return out;
     for (var k in b) {
+      if (!Object.prototype.hasOwnProperty.call(b, k) || BAD_KEYS.hasOwnProperty(k)) continue;
       if (b[k] && typeof b[k] === 'object' && !Array.isArray(b[k]) && out[k] && typeof out[k] === 'object') out[k] = merge(out[k], b[k]);
       else out[k] = b[k];
     }
     return out;
   }
 
+  /* ---------- input hygiene: everything read back from storage or a file is untrusted ---------- */
+  var HEX = /^#[0-9a-fA-F]{6}$/;
+  var MODES = { classic: 2, ffa: 4, teams: 4 };
+  var CTRLS = { human: 1, bot1: 1, bot2: 1, bot3: 1, bot4: 1 };
+  var TIMES = { none: 1, '1+0': 1, '3+2': 1, '5+0': 1, '10+0': 1, '15+10': 1, '30+0': 1, custom: 1 };
+  var ODDS = { none: 1, pawn: 1, knight: 1, rook: 1, queen: 1 };
+  function cleanName(s) {
+    return String(s == null ? '' : s).replace(/[\u0000-\u001f\u007f<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, 24);
+  }
+  function clampInt(v, lo, hi, d) { v = parseInt(v, 10); return isFinite(v) ? Math.max(lo, Math.min(hi, v)) : d; }
+  function sanitizeSetup(s) {
+    if (!isObj(s)) return null;
+    var mode = MODES[s.mode] ? s.mode : 'classic', n = MODES[mode];
+    var players = (Array.isArray(s.players) ? s.players : []).slice(0, n).map(function (p) {
+      p = isObj(p) ? p : {};
+      return { name: cleanName(p.name), ctrl: CTRLS[p.ctrl] ? p.ctrl : 'human',
+        color: HEX.test(p.color) ? p.color : '#8c8579', coach: p.coach === true };
+    });
+    while (players.length < n) players.push({ name: '', ctrl: 'human', color: '#8c8579', coach: false });
+    return {
+      mode: mode, players: players,
+      time: TIMES[s.time] ? s.time : 'none',
+      customMin: clampInt(s.customMin, 1, 180, 10), customInc: clampInt(s.customInc, 0, 60, 5),
+      odds: ODDS[s.odds] ? s.odds : 'none',
+      promoRank: s.promoRank == 11 ? 11 : 8,
+      winCondition: s.winCondition === 'survival' ? 'survival' : 'points',
+      fog: s.fog === true, whispers: s.whispers !== false
+    };
+  }
+  function sanitizeClocks(c, setup) {
+    if (!Array.isArray(c)) return null;
+    var n = setup && MODES[setup.mode] ? MODES[setup.mode] : c.length;
+    if (c.length !== n) return null;
+    return c.map(function (v) { v = +v; return isFinite(v) ? Math.max(0, Math.min(v, 6 * 3600000)) : 0; });
+  }
+  function sanitizeWhispers(w) {
+    var out = {};
+    if (!isObj(w)) return out;
+    for (var k = 0; k < 4; k++) {
+      var x = w[k];
+      if (isObj(x) && typeof x.text === 'string') out[k] = { from: clampInt(x.from, 0, 3, 0), text: x.text.replace(/[\u0000-\u001f\u007f]/g, '').slice(0, 90) };
+    }
+    return out;
+  }
+  function onlyObj(v) { return isObj(v) ? JSON.parse(JSON.stringify(v), function (k, val) { return BAD_KEYS.hasOwnProperty(k) ? undefined : val; }) : {}; }
+  function sanitizeStats(st) {
+    var out = {}; st = onlyObj(st);
+    Object.keys(st).slice(0, 500).forEach(function (k) {
+      var p = st[k]; if (!isObj(p)) return;
+      var name = cleanName(p.name); if (!name) return;
+      var modes = {};
+      Object.keys(isObj(p.modes) ? p.modes : {}).forEach(function (m) {
+        if (!MODES[m] || !isObj(p.modes[m])) return;
+        var x = p.modes[m], y = {};
+        ['played', 'won', 'lost', 'drawn', 'points', 'streak', 'best'].forEach(function (f) { y[f] = clampInt(x[f], 0, 1e7, 0); });
+        modes[m] = y;
+      });
+      out[name.toLowerCase()] = { name: name, modes: modes, created: +p.created || Date.now(), last: +p.last || 0 };
+    });
+    return out;
+  }
+  function sanitizeRivalries(r) {
+    var out = {}; r = onlyObj(r);
+    Object.keys(r).slice(0, 1000).forEach(function (k) {
+      var x = r[k]; if (!isObj(x)) return;
+      var a = cleanName(x.a), b = cleanName(x.b); if (!a || !b) return;
+      out[a.toLowerCase() + '|' + b.toLowerCase()] = { a: a, b: b, aw: clampInt(x.aw, 0, 1e7, 0), bw: clampInt(x.bw, 0, 1e7, 0), d: clampInt(x.d, 0, 1e7, 0), last: +x.last || 0 };
+    });
+    return out;
+  }
+  function sanitizeArchive(arr) {
+    if (!Array.isArray(arr)) return [];
+    return arr.slice(0, 30).filter(isObj).map(function (e) {
+      var setup = sanitizeSetup(e.setup);
+      return {
+        mode: setup ? setup.mode : 'classic', date: +e.date || 0,
+        players: (Array.isArray(e.players) ? e.players : []).slice(0, 4).map(function (p) { p = isObj(p) ? p : {}; return { name: cleanName(p.name), ctrl: CTRLS[p.ctrl] ? p.ctrl : 'human', color: HEX.test(p.color) ? p.color : '#8c8579' }; }),
+        score: Array.isArray(e.score) ? e.score.slice(0, 4).map(function (n) { return clampInt(n, -1e6, 1e6, 0); }) : null,
+        result: String(e.result || '').slice(0, 120), plies: clampInt(e.plies, 0, 10000, 0),
+        setup: setup, save: isObj(e.save) ? onlyObj(e.save) : null,
+        story: Array.isArray(e.story) ? e.story.slice(0, 12).map(function (t) { return String(t).slice(0, 300); }) : undefined
+      };
+    }).filter(function (e) { return e.setup; });
+  }
+  function sanitizeSettings(s) {
+    s = merge(DEFAULTS, onlyObj(s));
+    var out = merge(DEFAULTS, {});
+    Object.keys(DEFAULTS).forEach(function (k) {
+      if (k === 'seatColors') return;
+      if (typeof s[k] === typeof DEFAULTS[k]) out[k] = s[k];
+    });
+    out.volume = Math.max(0, Math.min(1, +out.volume || 0));
+    out.animSpeed = clampInt(out.animSpeed, 0, 1000, 220);
+    out.boardTheme = String(out.boardTheme).replace(/[^a-z0-9-]/gi, '').slice(0, 24) || 'walnut';
+    out.pieceStyle = String(out.pieceStyle).replace(/[^a-z0-9-]/gi, '').slice(0, 24) || 'gilded';
+    ['classic', 'four'].forEach(function (g) {
+      var src = s.seatColors && Array.isArray(s.seatColors[g]) ? s.seatColors[g] : [];
+      out.seatColors[g] = DEFAULTS.seatColors[g].map(function (d, i) { return HEX.test(src[i]) ? src[i] : d; });
+    });
+    return out;
+  }
+
   var Store = {
     DEFAULTS: DEFAULTS,
-    settings: function () { return merge(DEFAULTS, read(KEY_SETTINGS, {})); },
+    cleanName: cleanName,
+    sanitizeSetup: sanitizeSetup,
+    sanitizeClocks: sanitizeClocks,
+    sanitizeWhispers: sanitizeWhispers,
+    eraseAll: function () {
+      [KEY_SETTINGS, KEY_STATS, KEY_SAVE, KEY_ARCHIVE, KEY_SETUP, KEY_H2H].forEach(function (k) { try { localStorage.removeItem(k); } catch (e) {} });
+    },
+    settings: function () { return sanitizeSettings(read(KEY_SETTINGS, {})); },
     saveSettings: function (s) { write(KEY_SETTINGS, s); },
     resetSettings: function () { localStorage.removeItem(KEY_SETTINGS); },
 
@@ -70,7 +183,8 @@
       var all = read(KEY_STATS, {});
       var key = name.trim().toLowerCase();
       if (!key) return;
-      var p = all[key] || { name: name.trim(), modes: {}, created: Date.now() };
+      if (BAD_KEYS.hasOwnProperty(key)) return;
+      var p = all[key] || { name: cleanName(name), modes: {}, created: Date.now() };
       var m = p.modes[mode] || { played: 0, won: 0, lost: 0, drawn: 0, points: 0, streak: 0, best: 0 };
       m.played++;
       if (outcome === 'win') { m.won++; m.streak = Math.max(0, m.streak) + 1; m.best = Math.max(m.best, m.streak); }
@@ -83,8 +197,9 @@
       write(KEY_STATS, all);
     },
     addProfile: function (name) {
-      var key = (name || '').trim().toLowerCase();
-      if (!key) return;
+      name = cleanName(name);
+      var key = name.toLowerCase();
+      if (!key || BAD_KEYS.hasOwnProperty(key)) return;
       var all = read(KEY_STATS, {});
       if (!all[key]) { all[key] = { name: name.trim(), modes: {}, created: Date.now() }; write(KEY_STATS, all); }
     },
@@ -152,13 +267,21 @@
       }, null, 2);
     },
     importAll: function (text) {
+      if (typeof text !== 'string' || text.length > 5 * 1024 * 1024) throw new Error('Backup is too large');
       var d = JSON.parse(text);
-      if (d.app !== 'aurum-chess') throw new Error('Not an Aurum Chess backup');
-      if (d.settings) write(KEY_SETTINGS, d.settings);
-      if (d.stats) write(KEY_STATS, d.stats);
-      if (d.archive) write(KEY_ARCHIVE, d.archive);
-      if (d.setup) write(KEY_SETUP, d.setup);
-      if (d.rivalries) write(KEY_H2H, d.rivalries);
+      if (!isObj(d) || d.app !== 'aurum-chess') throw new Error('Not an Aurum Chess backup');
+      // Validate everything before writing anything.
+      var out = {};
+      if (d.settings) out[KEY_SETTINGS] = sanitizeSettings(d.settings);
+      if (d.stats) out[KEY_STATS] = sanitizeStats(d.stats);
+      if (d.archive) out[KEY_ARCHIVE] = sanitizeArchive(d.archive);
+      if (d.setup) {
+        var su = {};
+        Object.keys(MODES).forEach(function (m) { if (isObj(d.setup) && d.setup[m]) { var x = sanitizeSetup(d.setup[m]); if (x && x.mode === m) su[m] = x; } });
+        out[KEY_SETUP] = su;
+      }
+      if (d.rivalries) out[KEY_H2H] = sanitizeRivalries(d.rivalries);
+      Object.keys(out).forEach(function (k) { write(k, out[k]); });
     }
   };
   root.Store = Store;

@@ -53,6 +53,10 @@ It is plain HTML/CSS/JS with no build step and no dependencies to install.
 - **Backup / restore** of all settings, stats and history as a JSON file, to move them to another device.
 - Your game auto-saves after every move. Close the app and pick up where you left off.
 
+## Security
+
+Strict CSP and security headers on Vercel, validated imports, sanitized storage, a pinned vendor hash, and CI with tests, gitleaks and CodeQL. See [SECURITY.md](SECURITY.md).
+
 ## Rules for the four-player modes
 
 These follow the widely played four-player variant:

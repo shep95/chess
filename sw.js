@@ -1,5 +1,5 @@
 /* Aurum Chess — offline cache. Bump VERSION when files change. */
-const VERSION = 'aurum-v2';
+const VERSION = 'aurum-v3';
 const FILES = [
   './', './index.html', './css/style.css', './manifest.webmanifest',
   './js/vendor/chess.js', './js/four.js', './js/insight.js', './js/classic.js', './js/pieces.js',

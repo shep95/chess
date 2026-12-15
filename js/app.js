@@ -11,11 +11,25 @@
     var e = document.createElement(tag);
     for (var k in attrs || {}) {
       if (k === 'class') e.className = attrs[k];
+      else if (k === 'style') e.style.cssText = attrs[k]; // CSSOM: allowed under a strict CSP
       else if (k.slice(0, 2) === 'on') e.addEventListener(k.slice(2), attrs[k]);
       else if (attrs[k] !== null && attrs[k] !== undefined) e.setAttribute(k, attrs[k]);
     }
-    if (html !== undefined) e.innerHTML = html;
+    if (html !== undefined) { e.innerHTML = html; paint(e); }
     return e;
+  }
+  // Colours in generated markup travel as data-bg / data-fg and are applied
+  // through CSSOM after validation, so no inline style attributes are needed
+  // (the site ships a CSP without 'unsafe-inline').
+  var HEX = /^#[0-9a-fA-F]{6}$/;
+  function safeColor(c, fallback) { return HEX.test(String(c)) ? String(c) : (fallback || '#8c8579'); }
+  function paint(root) {
+    if (!root || !root.querySelectorAll) return root;
+    Array.prototype.forEach.call(root.querySelectorAll('[data-bg],[data-fg]'), function (el) {
+      if (el.dataset.bg) el.style.background = safeColor(el.dataset.bg);
+      if (el.dataset.fg) el.style.color = safeColor(el.dataset.fg);
+    });
+    return root;
   }
   function esc(s) {
     return String(s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; });
@@ -116,6 +130,7 @@
     var last = Store.lastSetup(mode);
     var s = defaultSetup(mode);
     if (last) {
+      last = Store.sanitizeSetup(last);
       for (var k in last) s[k] = last[k];
       // keep colours in sync with the settings defaults unless customised here
       s.players = s.players.slice(0, MODES[mode].seats.length);
@@ -261,7 +276,7 @@
   function ctrl(seat) { return app.setup.players[seat].ctrl; }
   function isHuman(seat) { return ctrl(seat) === 'human'; }
   function seatName(seat) { return app.setup.players[seat].name || modeOf().seats[seat]; }
-  function seatColor(seat) { return app.setup.players[seat].color; }
+  function seatColor(seat) { return safeColor(app.setup.players[seat].color); }
   function alive(seat) { return isFour() ? app.game.state.alive[seat] : true; }
   function humanSeats() {
     var r = [];
@@ -370,7 +385,7 @@
     if (!canWhisper()) return;
     var from = app.game.turn(), to = partnerOf(from);
     var body = h('div');
-    body.appendChild(h('p', { class: 'muted', style: 'margin-top:0' }, 'Only <b style="color:' + seatColor(to) + '">' + esc(seatName(to)) + '</b> can open this, at the start of their turn.'));
+    body.appendChild(h('p', { class: 'muted', style: 'margin-top:0' }, 'Only <b data-fg="' + seatColor(to) + '">' + esc(seatName(to)) + '</b> can open this, at the start of their turn.'));
     var input = h('input', { class: 'txt', type: 'text', maxlength: 90, placeholder: 'Write a secret note…' });
     var quick = h('div', { class: 'quick' });
     var enemies = [0, 1, 2, 3].filter(function (s) { return s % 2 !== from % 2 && alive(s); });
@@ -385,7 +400,7 @@
     var row = h('div', { class: 'btn-row' });
     row.appendChild(h('button', { class: 'ghost', onclick: closeModal }, 'Cancel'));
     row.appendChild(h('button', { class: 'primary', onclick: function () {
-      var t = input.value.trim();
+      var t = input.value.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 90);
       if (!t) { input.focus(); return; }
       app.whispers[to] = { from: from, text: t };
       persist();
@@ -403,7 +418,7 @@
     var body = h('div', { class: 'envelope' });
     var seal = h('div', { class: 'seal' }, esc(seatName(w.from).charAt(0).toUpperCase()));
     body.appendChild(seal);
-    body.appendChild(h('p', { class: 'muted', style: 'margin:0' }, 'A sealed whisper from <b style="color:' + seatColor(w.from) + '">' + esc(seatName(w.from)) + '</b>.<br>For ' + esc(seatName(seat)) + '\'s eyes only.'));
+    body.appendChild(h('p', { class: 'muted', style: 'margin:0' }, 'A sealed whisper from <b data-fg="' + seatColor(w.from) + '">' + esc(seatName(w.from)) + '</b>.<br>For ' + esc(seatName(seat)) + '\'s eyes only.'));
     var msg = h('div', { class: 'msg hidden' }, '“' + esc(w.text) + '”');
     body.appendChild(msg);
     var btn = h('button', { class: 'primary big', style: 'margin-top:16px' }, 'Break the seal');
@@ -450,7 +465,7 @@
     app.threats = c.squares;
     renderBoard();
     var body = h('div');
-    body.appendChild(h('div', { class: 'coach' }, '<div class="cap">🎓</div><div><p>' + c.text + '</p><p class="muted" style="font-size:13px">The danger is glowing red on the board.</p></div>'));
+    body.appendChild(h('div', { class: 'coach' }, '<div class="cap">🎓</div><div><p>' + c.text + '</p><p class="muted small">The danger is glowing red on the board.</p></div>'));
     var row = h('div', { class: 'btn-row' });
     var left = app.coachLeft[seat];
     row.appendChild(h('button', { class: 'ghost', onclick: function () { closeModal(); } }, 'Keep my move'));
@@ -738,7 +753,7 @@
     var body = h('div');
     var crownColor = r.draw ? '#d9a94e' : seatColor(r.winners[0]);
     body.appendChild(h('div', { class: 'result-hero' },
-      '<div class="crown"><img alt="" style="width:64px;height:64px" src="' + Pieces.url('k', crownColor, S.pieceStyle) + '"></div>' +
+      '<div class="crown"><img alt="" class="crown-img" src="' + Pieces.url('k', crownColor, S.pieceStyle) + '"></div>' +
       '<h2>' + esc(resultText(r)) + '</h2><p>by ' + esc(r.reason) + ' · ' + movesLabel() + '</p>'));
     if (isFour()) {
       var rows = [0, 1, 2, 3].map(function (i) { return i; });
@@ -746,7 +761,7 @@
       var t = '<table class="table"><tr><th>Player</th><th>' + (app.setup.mode === 'teams' ? 'Team' : 'Status') + '</th><th class="num">' + (app.setup.mode === 'ffa' ? 'Points' : '') + '</th></tr>';
       rows.forEach(function (i) {
         var st = outLabel(app.game.state.out[i]) || 'standing';
-        t += '<tr><td><span class="swatch-dot" style="display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;background:' + seatColor(i) + '"></span>' + esc(seatName(i)) + '</td><td>' +
+        t += '<tr><td><span class="swatch-dot inline" data-bg="' + seatColor(i) + '"></span>' + esc(seatName(i)) + '</td><td>' +
           (app.setup.mode === 'teams' ? (i % 2 ? 'Moon' : 'Sun') : esc(st)) + '</td><td class="num">' + (app.setup.mode === 'ffa' ? app.game.state.score[i] : '') + '</td></tr>';
       });
       body.appendChild(h('div', {}, t + '</table>'));
@@ -1009,7 +1024,7 @@
       if (!over && s === turn && app.review === null) tag.classList.add('active');
       var out = isFour() && !g.state.alive[s];
       if (out) tag.classList.add('out');
-      var who = '<div class="who"><span class="swatch-dot" style="background:' + seatColor(s) + '"></span><span class="nm">' +
+      var who = '<div class="who"><span class="swatch-dot" data-bg="' + seatColor(s) + '"></span><span class="nm">' +
         esc(seatName(s)) + (isHuman(s) ? '' : '<i class="ic ic-bot" title="Computer"></i>') + '</span></div>';
       var meta = '';
       if (isFour()) {
@@ -1026,6 +1041,7 @@
         meta = '<div class="meta"><span class="caps">' + capsHtml + '</span>' + (app.clocks ? '<span class="clock" data-seat="' + s + '"></span>' : '') + '</div>';
       }
       tag.innerHTML = who + meta;
+      paint(tag);
       wrap.appendChild(tag);
     }
     updateClocks();
@@ -1040,7 +1056,7 @@
       var out = !g.state.alive[s];
       var right = app.setup.mode === 'ffa' ? g.state.score[s] : (s % 2 ? 'Moon' : 'Sun');
       sb.appendChild(h('div', { class: 'score-row' + (out ? ' out' : '') },
-        '<span class="swatch-dot" style="width:10px;height:10px;border-radius:50%;background:' + seatColor(s) + '"></span>' +
+        '<span class="swatch-dot sm" data-bg="' + seatColor(s) + '"></span>' +
         '<span>' + esc(seatName(s)) + (out ? ' · ' + esc(outLabel(g.state.out[s])) : '') + '</span><b>' + right + '</b>'));
     }
   }
@@ -1054,7 +1070,8 @@
     function cell(rec, i) {
       var c = h('li', { class: 'mv' + (i === cur ? ' cur' : '') });
       var label = fogged && fogged.indexOf(rec.seat) < 0 && !rec.meta ? '•••' : rec.san;
-      c.innerHTML = (isFour() ? '<i style="background:' + seatColor(rec.seat) + '"></i>' : '') + esc(label);
+      c.innerHTML = (isFour() ? '<i data-bg="' + seatColor(rec.seat) + '"></i>' : '') + esc(label);
+      paint(c);
       c.addEventListener('click', function () { enterReview(i + 1); });
       return c;
     }
@@ -1105,7 +1122,7 @@
     $('#modalTitle').textContent = title;
     var b = $('#modalBody');
     b.innerHTML = '';
-    if (typeof bodyEl === 'string') b.innerHTML = bodyEl; else b.appendChild(bodyEl);
+    if (typeof bodyEl === 'string') { b.innerHTML = bodyEl; paint(b); } else b.appendChild(bodyEl);
     $('#modal').classList.remove('hidden');
     app.modalClose = onClose || null;
   }
@@ -1205,7 +1222,12 @@
   function resume() {
     var saved = Store.loadGame();
     if (!saved) return;
-    try { newGame(saved.setup, saved.game, saved.clocks, { whispers: saved.whispers, coachLeft: saved.coachLeft }); }
+    try {
+      newGame(Store.sanitizeSetup(saved.setup), saved.game, Store.sanitizeClocks(saved.clocks, saved.setup), {
+        whispers: Store.sanitizeWhispers(saved.whispers),
+        coachLeft: Array.isArray(saved.coachLeft) ? saved.coachLeft.map(function (n) { return Math.max(0, Math.min(3, parseInt(n, 10) || 0)); }) : null
+      });
+    }
     catch (e) { console.error(e); Store.clearGame(); toast('Saved game could not be restored', 1600); refreshHome(); }
   }
 
@@ -1371,6 +1393,7 @@
     var file = h('input', { type: 'file', accept: '.json,application/json', style: 'display:none' });
     file.addEventListener('change', function () {
       var f = file.files[0]; if (!f) return;
+      if (f.size > 5 * 1024 * 1024) { toast('Backup file is too large', 1500); return; }
       f.text().then(function (txt) {
         try { Store.importAll(txt); S = Store.settings(); applySettings(); closeModal(); toast('Backup restored', 1200); }
         catch (e) { toast('Not a valid backup', 1400); }
@@ -1378,6 +1401,11 @@
     });
     dr.appendChild(file);
     dr.appendChild(h('button', { class: 'chip', onclick: function () { file.click(); } }, 'Import backup'));
+    dr.appendChild(h('button', { class: 'chip danger', onclick: function () {
+      confirmDialog('Erase all data', 'Delete every setting, player, rivalry, saved game and history entry from this device? This cannot be undone.', 'Erase everything', function () {
+        cancelBot(); Store.eraseAll(); S = Store.settings(); applySettings(); app.game = null; show('home'); toast('All local data erased', 1500);
+      });
+    } }, 'Erase all data'));
     dr.appendChild(h('button', { class: 'chip danger', onclick: function () {
       confirmDialog('Reset settings', 'Restore all settings to their defaults?', 'Reset', function () { Store.resetSettings(); S = Store.settings(); applySettings(); refreshGameView(); });
     } }, 'Reset settings'));
@@ -1451,14 +1479,15 @@
     if (!list.length) body.appendChild(h('p', { class: 'muted' }, 'Finished games appear here. Up to 30 are kept on this device.'));
     list.forEach(function (e) {
       var it = h('div', { class: 'archive-item' });
-      var names = e.players.map(function (p) { return '<span style="color:' + p.color + '">●</span> ' + esc(p.name); }).join(' &nbsp;');
-      it.innerHTML = '<div class="t"><b>' + MODES[e.mode].title + '</b><small>' + new Date(e.date).toLocaleString() + '</small></div>' +
-        '<div style="margin-top:4px">' + names + '</div><small>' + esc(e.result) + ' · ' + e.plies + ' moves</small>';
+      var names = e.players.map(function (p) { return '<span data-fg="' + safeColor(p.color) + '">●</span> ' + esc(p.name); }).join(' &nbsp;');
+      it.innerHTML = '<div class="t"><b>' + esc((MODES[e.mode] || MODES.classic).title) + '</b><small>' + esc(new Date(+e.date || 0).toLocaleString()) + '</small></div>' +
+        '<div class="mt4">' + names + '</div><small>' + esc(e.result) + ' · ' + (parseInt(e.plies, 10) || 0) + ' moves</small>';
+      paint(it);
       var acts = h('div', { class: 'acts' });
       acts.appendChild(h('button', { class: 'chip', onclick: function () {
         closeModal();
         try {
-          newGame(e.setup, e.save, null);
+          newGame(Store.sanitizeSetup(e.setup), e.save, null);
           app.finished = true;
           enterReview(0);
         } catch (err) { toast('Could not open game', 1400); }
@@ -1485,10 +1514,11 @@
     var row = h('div', { class: 'btn-row' });
     row.appendChild(h('button', { class: 'primary', onclick: function () {
       try {
+        if (ta.value.length > 200000) throw new Error('too large');
         var r = ClassicGame.fromPgn(ta.value);
         var s = defaultSetup('classic');
-        if (r.headers.White) s.players[0].name = r.headers.White;
-        if (r.headers.Black) s.players[1].name = r.headers.Black;
+        if (r.headers.White) s.players[0].name = Store.cleanName(r.headers.White) || 'White';
+        if (r.headers.Black) s.players[1].name = Store.cleanName(r.headers.Black) || 'Black';
         closeModal();
         newGame(s, r.game.serialize(), null);
       } catch (e) { toast('Could not read that PGN', 1500); }
@@ -1526,7 +1556,7 @@
       '<h4>Shortcuts</h4>',
       '<p><b>U</b> undo · <b>F</b> rotate board · <b>M</b> sound · <b>←/→</b> step through moves · <b>Esc</b> close</p>',
       '<h4>Credits</h4>',
-      '<p class="muted" style="font-size:13px">Classic rules: <a style="color:var(--gold-hi)" href="https://github.com/jhlywa/chess.js">chess.js</a> (BSD-2-Clause). Piece shapes: Colin M.L. Burnett\'s chess set (GPLv2+), recoloured. Four-player engine, computer players, design and sounds: Aurum Chess.</p>'
+      '<p class="muted small">Classic rules: <a class="gold-link" href="https://github.com/jhlywa/chess.js" target="_blank" rel="noopener noreferrer">chess.js</a> (BSD-2-Clause). Piece shapes: Colin M.L. Burnett\'s chess set (GPLv2+), recoloured. Four-player engine, computer players, design and sounds: Aurum Chess.</p>'
     ].join(''));
   }
 
@@ -1573,7 +1603,10 @@
     $('#startBtn').addEventListener('click', function () {
       var s = app.setupDraft;
       s.customMin = +$('#ctMin').value || 10; s.customInc = +$('#ctInc').value || 0;
-      s.players.forEach(function (p, i) { p.name = (p.name || '').trim() || MODES[s.mode].seats[i]; });
+      s.players.forEach(function (p, i) {
+        p.name = Store.cleanName(p.name) || MODES[s.mode].seats[i];
+        p.color = safeColor(p.color, (MODES[s.mode].four ? S.seatColors.four : S.seatColors.classic)[i]);
+      });
       Store.saveSetup(s.mode, s);
       s.players.forEach(function (p) { if (p.ctrl === 'human') Store.addProfile(p.name); });
       Sound.unlock();

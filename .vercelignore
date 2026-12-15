@@ -1,0 +1,7 @@
+tests/
+.github/
+package.json
+package-lock.json
+SECURITY.md
+*.map
+.env*
