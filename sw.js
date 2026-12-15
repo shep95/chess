@@ -1,8 +1,8 @@
 /* Aurum Chess — offline cache. Bump VERSION when files change. */
-const VERSION = 'aurum-v3';
+const VERSION = 'aurum-v4';
 const FILES = [
   './', './index.html', './css/style.css', './manifest.webmanifest',
-  './js/vendor/chess.js', './js/four.js', './js/insight.js', './js/classic.js', './js/pieces.js',
+  './js/vendor/chess.js', './js/four.js', './js/insight.js', './js/classic.js', './js/pieces.js', './js/motion.js', './fonts/cormorant.woff2', './fonts/cormorant-italic.woff2', './fonts/manrope.woff2',
   './js/sound.js', './js/store.js', './js/board.js', './js/app.js',
   './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png'
 ];

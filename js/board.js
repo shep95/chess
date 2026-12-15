@@ -57,6 +57,7 @@
         var d = document.createElement('div');
         var ok = isValid(xy[0], xy[1]);
         d.className = 'sq ' + (ok ? ((xy[0] + xy[1]) % 2 === 0 ? 'dark' : 'light') : 'void');
+        d.style.setProperty('--d', c + w); // diagonal ripple order for the entrance
         if (ok) {
           d.dataset.x = xy[0]; d.dataset.y = xy[1];
           this.squares[xy[1] * n + xy[0]] = d;
@@ -88,6 +89,16 @@
     el.appendChild(grid);
     el.appendChild(layer);
     this.layer = layer;
+  };
+
+  /* Play the entrance on the next render: squares ripple in, pieces settle. */
+  P.intro = function () {
+    var el = this.el, self = this;
+    if (document.body.classList.contains('calm')) return;
+    el.classList.remove('intro'); void el.offsetWidth; el.classList.add('intro');
+    this._intro = true;
+    clearTimeout(this._introT);
+    this._introT = setTimeout(function () { el.classList.remove('intro'); }, 1500 + self.n * 60);
   };
 
   P.squareEl = function (x, y) { return this.squares[y * this.n + x]; };
@@ -126,7 +137,15 @@
     this.el.classList.toggle('no-dots', view.showLegal === false);
 
     var layer = this.layer;
+    // A captured piece dissolves instead of vanishing.
+    var ghost = null;
+    if (view.animate && view.animMs > 0) {
+      var old = layer.querySelector('.piece[data-x="' + view.animate.to[0] + '"][data-y="' + view.animate.to[1] + '"]');
+      if (old) { ghost = old; ghost.className += ' captured'; ghost.removeAttribute('data-x'); ghost.removeAttribute('data-y'); }
+    }
     layer.innerHTML = '';
+    var intro = this._intro; this._intro = false;
+    var sel = view.selected;
     var size = 100 / n;
     var anim = view.animate;
     for (var y = 0; y < n; y++) {
@@ -136,12 +155,14 @@
         if (!p) continue;
         if (view.hidePiece && view.hidePiece(x, y, p)) continue;
         var e = document.createElement('div');
-        e.className = 'piece' + (p.dead ? ' dead' : '') + (view.movable && view.movable(p) ? ' mine' : '');
+        e.className = 'piece' + (p.dead ? ' dead' : '') + (view.movable && view.movable(p) ? ' mine' : '') +
+          (sel && sel[0] === x && sel[1] === y ? ' lift' : '') + (intro ? ' enter' : '');
         e.style.width = e.style.height = size + '%';
         e.style.backgroundImage = 'url("' + view.pieceUrl(p.t, p.o, p.dead) + '")';
         var ang = view.pieceAngle ? view.pieceAngle(p.o) : 0;
         if (ang) e.style.setProperty('--rot', ang + 'deg');
         var dpos = this.toDisplay(x, y);
+        if (intro) e.style.setProperty('--d', dpos[1] * (n === 14 ? .6 : 1) + Math.abs(dpos[0] - n / 2) * .3);
         e.dataset.x = x; e.dataset.y = y;
         if (anim && anim.to[0] === x && anim.to[1] === y && view.animMs > 0) {
           var fpos = this.toDisplay(anim.from[0], anim.from[1]);
@@ -151,7 +172,7 @@
           (function (el, d) {
             requestAnimationFrame(function () {
               requestAnimationFrame(function () {
-                el.style.transition = 'transform ' + view.animMs + 'ms cubic-bezier(.2,.8,.25,1)';
+                el.style.transition = 'transform ' + view.animMs + 'ms cubic-bezier(.22,1,.36,1)';
                 el.style.transform = 'translate(' + d[0] * 100 + '%,' + d[1] * 100 + '%)';
                 setTimeout(function () { el.classList.remove('moving'); el.style.transition = ''; }, view.animMs + 30);
               });
@@ -177,6 +198,10 @@
         e.style.transform = 'translate(' + dpos[0] * 100 + '%,' + dpos[1] * 100 + '%)';
         layer.appendChild(e);
       }
+    }
+    if (ghost) {
+      layer.insertBefore(ghost, layer.firstChild);
+      setTimeout(function () { if (ghost.parentNode) ghost.parentNode.removeChild(ghost); }, view.animMs + 420);
     }
   };
 

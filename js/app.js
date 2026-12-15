@@ -83,6 +83,7 @@
     document.body.classList.add('theme-' + S.boardTheme);
     document.body.classList.toggle('hide-coords', !S.showCoords);
     document.body.classList.toggle('no-glow', !S.ambientGlow);
+    document.body.classList.toggle('calm', !S.animations);
     Sound.setEnabled(S.sound);
     Sound.setVolume(S.volume);
     var sb = $('#gSound');
@@ -93,10 +94,16 @@
   /* ================================================================== */
   /*  Screens                                                            */
   /* ================================================================== */
+  var SCREEN_DEPTH = { home: 0, setup: 1, game: 2 };
   function show(name) {
+    var from = app.screen;
+    var dir = from && SCREEN_DEPTH[name] < SCREEN_DEPTH[from] ? 'back' : 'forward';
     app.screen = name;
-    $$('.screen').forEach(function (s) { s.classList.toggle('active', s.id === name); });
-    if (name === 'home') refreshHome();
+    Motion.go(function () {
+      $$('.screen').forEach(function (s) { s.classList.toggle('active', s.id === name); });
+      if (name === 'home') refreshHome();
+      Motion.enter($('#' + name));
+    }, dir);
   }
 
   function refreshHome() {
@@ -312,6 +319,7 @@
     $('#moveList').classList.toggle('four', isFour());
     show('game');
     setupBoard(desiredRotation(true));
+    app.board.intro();
     renderAll();
     if (!app.finished) {
       startClock();
@@ -965,7 +973,11 @@
   }
 
   function setStatus(text, seat) {
-    $('#statusText').textContent = text;
+    var st = $('#statusText');
+    if (st.textContent !== text) {
+      st.textContent = text;
+      st.classList.toggle('swap', false); void st.offsetWidth; st.classList.add('swap');
+    }
     var d = $('#turnDot');
     if (seat === null || seat === undefined) { d.style.background = 'transparent'; d.style.color = 'transparent'; }
     else { d.style.background = seatColor(seat); d.style.color = seatColor(seat); }
@@ -1123,12 +1135,21 @@
     var b = $('#modalBody');
     b.innerHTML = '';
     if (typeof bodyEl === 'string') { b.innerHTML = bodyEl; paint(b); } else b.appendChild(bodyEl);
-    $('#modal').classList.remove('hidden');
+    clearTimeout(app.modalHideT);
+    $('#modal').classList.toggle('hidden', false);
+    $('#modal').classList.toggle('closing', false);
+    $('#modalBody').scrollTop = 0;
     app.modalClose = onClose || null;
   }
   function closeModal() {
-    $('#modal').classList.add('hidden');
+    var m = $('#modal');
     var cb = app.modalClose; app.modalClose = null;
+    if (Motion.calm()) m.classList.add('hidden');
+    else {
+      m.classList.add('closing');
+      clearTimeout(app.modalHideT);
+      app.modalHideT = setTimeout(function () { m.classList.add('hidden'); m.classList.toggle('closing', false); }, 220);
+    }
     if (cb) cb();
   }
 
@@ -1572,6 +1593,7 @@
   /* ================================================================== */
   function init() {
     applySettings();
+    Motion.init({ colors: S.seatColors });
     app.board = new Board($('#board'), { onPress: onPress, onDrop: onDrop });
 
     $$('.mode-card').forEach(function (b) {

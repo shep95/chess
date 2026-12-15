@@ -12,6 +12,8 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="preload" href="fonts/cormorant.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="fonts/manrope.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="css/style.css">
 </head>
 <body class="theme-walnut">
@@ -19,35 +21,40 @@
 
   <!-- ============ HOME ============ -->
   <main id="home" class="screen active">
+    <div class="stage" aria-hidden="true"><div class="stage-board"></div></div>
     <header class="hero">
-      <div class="crest" aria-hidden="true">
-        <svg viewBox="0 0 64 64"><defs><linearGradient id="cg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f6dc9a"/><stop offset=".55" stop-color="#d4a24c"/><stop offset="1" stop-color="#8a5a22"/></linearGradient></defs><path fill="url(#cg)" d="M32 4l4 6h-3v4h-2v-4h-3zM14 22l7 7 6-13 5 11 5-11 6 13 7-7-4 22H18zM17 47h30l2 6H15z"/><circle cx="14" cy="21" r="3" fill="url(#cg)"/><circle cx="50" cy="21" r="3" fill="url(#cg)"/><circle cx="32" cy="14" r="2.6" fill="url(#cg)"/></svg>
-      </div>
-      <h1>Aurum <span>Chess</span></h1>
-      <p class="tag">One device. Up to four players. Fully offline.</p>
+      <p class="eyebrow"><span class="rule"></span>Pass &amp; play · Offline<span class="rule"></span></p>
+      <h1 data-split>Aurum <em>Chess</em></h1>
+      <p class="tag">One device, up to four players. A board worth gathering around.</p>
     </header>
 
     <section class="modes">
       <button class="mode-card" data-mode="classic">
-        <div class="mode-art classic-art" aria-hidden="true"></div>
+        <span class="mode-num">I</span>
+        <div class="mode-art emblem" data-emblem="classic" aria-hidden="true"></div>
         <div class="mode-text">
           <h2>Classic</h2>
           <p>1 v 1 · pass-and-play or vs computer</p>
         </div>
+        <span class="mode-cta">Begin <i>→</i></span>
       </button>
       <button class="mode-card" data-mode="ffa">
-        <div class="mode-art ffa-art" aria-hidden="true"></div>
+        <span class="mode-num">II</span>
+        <div class="mode-art emblem four" data-emblem="ffa" aria-hidden="true"></div>
         <div class="mode-text">
           <h2>Four Kingdoms</h2>
           <p>4-player free-for-all · points &amp; survival</p>
         </div>
+        <span class="mode-cta">Begin <i>→</i></span>
       </button>
       <button class="mode-card" data-mode="teams">
-        <div class="mode-art teams-art" aria-hidden="true"></div>
+        <span class="mode-num">III</span>
+        <div class="mode-art emblem four pairs" data-emblem="teams" aria-hidden="true"></div>
         <div class="mode-text">
           <h2>Alliance</h2>
           <p>2 v 2 teams · partners sit opposite</p>
         </div>
+        <span class="mode-cta">Begin <i>→</i></span>
       </button>
     </section>
 
@@ -181,6 +188,7 @@
   <script src="js/classic.js"></script>
   <script src="js/insight.js"></script>
   <script src="js/pieces.js"></script>
+  <script src="js/motion.js"></script>
   <script src="js/sound.js"></script>
   <script src="js/store.js"></script>
   <script src="js/board.js"></script>
