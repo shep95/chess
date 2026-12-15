@@ -1,0 +1,1374 @@
+/*
+ * Aurum Chess — app controller: screens, setup, hot-seat flow, clocks,
+ * bots, review, settings, stats. Everything runs locally and offline.
+ */
+(function () {
+  'use strict';
+
+  var $ = function (s, r) { return (r || document).querySelector(s); };
+  var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
+  function h(tag, attrs, html) {
+    var e = document.createElement(tag);
+    for (var k in attrs || {}) {
+      if (k === 'class') e.className = attrs[k];
+      else if (k.slice(0, 2) === 'on') e.addEventListener(k.slice(2), attrs[k]);
+      else if (attrs[k] !== null && attrs[k] !== undefined) e.setAttribute(k, attrs[k]);
+    }
+    if (html !== undefined) e.innerHTML = html;
+    return e;
+  }
+  function esc(s) {
+    return String(s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; });
+  }
+
+  var S = Store.settings();
+  var MODES = {
+    classic: { title: 'Classic', seats: ['White', 'Black'], homeRot: [0, 2], four: false },
+    ffa: { title: 'Four Kingdoms', seats: ['Red', 'Blue', 'Yellow', 'Green'], homeRot: [0, 1, 2, 3], four: true },
+    teams: { title: 'Alliance', seats: ['Red', 'Blue', 'Yellow', 'Green'], homeRot: [0, 1, 2, 3], four: true }
+  };
+  var TIMES = [
+    { id: 'none', label: 'No clock' }, { id: '1+0', label: '1 + 0' }, { id: '3+2', label: '3 + 2' },
+    { id: '5+0', label: '5 + 0' }, { id: '10+0', label: '10 + 0' }, { id: '15+10', label: '15 + 10' },
+    { id: '30+0', label: '30 + 0' }, { id: 'custom', label: 'Custom' }
+  ];
+  var CLASSIC_BOTS = [['bot1', 'Computer · Beginner'], ['bot2', 'Computer · Casual'], ['bot3', 'Computer · Club'], ['bot4', 'Computer · Master']];
+  var FOUR_BOTS = [['bot1', 'Bot · Easy'], ['bot2', 'Bot · Normal']];
+  var BOARD_THEMES = [
+    ['walnut', 'Walnut'], ['honey', 'Honey Gold'], ['mahogany', 'Mahogany'], ['ebony', 'Ebony & Gold'],
+    ['espresso', 'Espresso'], ['sandstone', 'Sandstone'], ['contrast', 'High contrast']
+  ];
+  var VALUE = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
+  var OUT_LABEL = { checkmate: 'checkmated', stalemate: 'stalemated', resign: 'resigned', timeout: 'out of time' };
+  function outLabel(r) { return OUT_LABEL[r] || r; }
+
+  var app = {
+    screen: 'home',
+    setup: null,
+    game: null,
+    board: null,
+    selected: null,
+    targets: [],
+    hint: null,
+    review: null,
+    clocks: null,
+    lastTick: 0,
+    paused: false,
+    passOpen: false,
+    animNext: null,
+    botToken: 0,
+    manualRot: null,
+    finished: false
+  };
+
+  /* ================================================================== */
+  /*  Settings application                                               */
+  /* ================================================================== */
+  function applySettings() {
+    document.body.className = document.body.className.replace(/\btheme-\S+/g, '').trim();
+    document.body.classList.add('theme-' + S.boardTheme);
+    document.body.classList.toggle('hide-coords', !S.showCoords);
+    document.body.classList.toggle('no-glow', !S.ambientGlow);
+    Sound.setEnabled(S.sound);
+    Sound.setVolume(S.volume);
+    var sb = $('#gSound');
+    if (sb) sb.innerHTML = '<i class="ic ' + (S.sound ? 'ic-sound' : 'ic-mute') + '"></i>';
+  }
+  function saveSettings() { Store.saveSettings(S); applySettings(); }
+
+  /* ================================================================== */
+  /*  Screens                                                            */
+  /* ================================================================== */
+  function show(name) {
+    app.screen = name;
+    $$('.screen').forEach(function (s) { s.classList.toggle('active', s.id === name); });
+    if (name === 'home') refreshHome();
+  }
+
+  function refreshHome() {
+    var saved = Store.loadGame();
+    var btn = $('#resumeBtn');
+    if (saved && saved.setup && !saved.finished) {
+      var m = MODES[saved.setup.mode];
+      var names = saved.setup.players.map(function (p) { return p.name; }).join(' · ');
+      $('#resumeInfo').textContent = m.title + ' — ' + names + ' — move ' + (saved.ply || 0);
+      btn.classList.remove('hidden');
+    } else btn.classList.add('hidden');
+  }
+
+  /* ================================================================== */
+  /*  Setup screen                                                       */
+  /* ================================================================== */
+  function defaultSetup(mode) {
+    var m = MODES[mode];
+    var colors = m.four ? S.seatColors.four : S.seatColors.classic;
+    return {
+      mode: mode,
+      players: m.seats.map(function (name, i) {
+        return { name: name, ctrl: 'human', color: colors[i] };
+      }),
+      time: 'none', customMin: 10, customInc: 5,
+      odds: 'none', promoRank: 8, winCondition: 'points'
+    };
+  }
+
+  function openSetup(mode) {
+    var last = Store.lastSetup(mode);
+    var s = defaultSetup(mode);
+    if (last) {
+      for (var k in last) s[k] = last[k];
+      // keep colours in sync with the settings defaults unless customised here
+      s.players = s.players.slice(0, MODES[mode].seats.length);
+    }
+    app.setupDraft = s;
+    $('#setupTitle').textContent = MODES[mode].title;
+    renderSetup();
+    show('setup');
+  }
+
+  function ctrlOptions(mode) {
+    return [['human', 'Human']].concat(mode === 'classic' ? CLASSIC_BOTS : FOUR_BOTS);
+  }
+
+  function renderSetup() {
+    var s = app.setupDraft, mode = s.mode, m = MODES[mode];
+    var dl = $('#profileNames');
+    dl.innerHTML = Store.profileNames().map(function (n) { return '<option value="' + esc(n) + '">'; }).join('');
+
+    var list = $('#seatList');
+    list.innerHTML = '';
+    s.players.forEach(function (p, i) {
+      var row = h('div', { class: 'seat' });
+      if (mode === 'teams') {
+        row.appendChild(h('div', { class: 'team-badge' }, (i % 2 === 0 ? 'Team Sun' : 'Team Moon') + ' · ' + m.seats[i] + ' side'));
+      } else if (mode === 'ffa') {
+        row.appendChild(h('div', { class: 'team-badge' }, m.seats[i] + ' · ' + ['bottom', 'left', 'top', 'right'][i]));
+      } else {
+        row.appendChild(h('div', { class: 'team-badge' }, i === 0 ? 'White · moves first' : 'Black'));
+      }
+      var sw = h('label', { class: 'swatch', title: 'Piece colour' });
+      var img = h('img', { alt: '', src: Pieces.url('k', p.color, S.pieceStyle) });
+      var col = h('input', { type: 'color', value: p.color });
+      col.addEventListener('input', function () { p.color = col.value; img.src = Pieces.url('k', p.color, S.pieceStyle); });
+      sw.appendChild(col); sw.appendChild(img);
+      var name = h('input', { type: 'text', value: p.name, maxlength: 24, list: 'profileNames', 'aria-label': 'Player name', autocomplete: 'off' });
+      name.addEventListener('input', function () { p.name = name.value; });
+      name.addEventListener('focus', function () { name.select(); });
+      var sel = h('select', { 'aria-label': 'Controller' });
+      ctrlOptions(mode).forEach(function (o) {
+        var opt = h('option', { value: o[0] }, o[1]);
+        if (o[0] === p.ctrl) opt.selected = true;
+        sel.appendChild(opt);
+      });
+      sel.addEventListener('change', function () {
+        p.ctrl = sel.value;
+        if (p.ctrl !== 'human' && /^(White|Black|Red|Blue|Yellow|Green|Player.*)$/.test(p.name)) {
+          p.name = (mode === 'classic' ? 'Aurum ' : '') + 'Bot ' + m.seats[i];
+          name.value = p.name;
+        } else if (p.ctrl === 'human' && /Bot /.test(p.name)) {
+          p.name = m.seats[i]; name.value = p.name;
+        }
+      });
+      row.appendChild(sw); row.appendChild(name); row.appendChild(sel);
+      list.appendChild(row);
+    });
+
+    var chips = $('#timeChips');
+    chips.innerHTML = '';
+    TIMES.forEach(function (t) {
+      var c = h('button', { class: 'chip' + (s.time === t.id ? ' active' : '') }, t.label);
+      c.addEventListener('click', function () { s.time = t.id; Sound.play('click'); renderSetup(); });
+      chips.appendChild(c);
+    });
+    $('#customTime').classList.toggle('hidden', s.time !== 'custom');
+    $('#ctMin').value = s.customMin; $('#ctInc').value = s.customInc;
+
+    var vo = $('#variantOpts');
+    vo.innerHTML = '';
+    function selectField(label, sub, options, value, onChange) {
+      var f = h('div', { class: 'field' });
+      f.appendChild(h('div', { class: 'lbl' }, '<span>' + label + '</span>' + (sub ? '<small>' + sub + '</small>' : '')));
+      var sel = h('select');
+      options.forEach(function (o) {
+        var op = h('option', { value: o[0] }, o[1]);
+        if (String(o[0]) === String(value)) op.selected = true;
+        sel.appendChild(op);
+      });
+      sel.addEventListener('change', function () { onChange(sel.value); });
+      f.appendChild(sel);
+      vo.appendChild(f);
+    }
+    if (mode === 'classic') {
+      selectField('Handicap', 'White plays without a piece (for uneven skill levels)',
+        [['none', 'None'], ['pawn', 'Pawn odds'], ['knight', 'Knight odds'], ['rook', 'Rook odds'], ['queen', 'Queen odds']],
+        s.odds, function (v) { s.odds = v; });
+    } else {
+      selectField('Pawn promotion', 'Where pawns become queens',
+        [[8, '8th rank (centre)'], [11, '11th rank (deep)']], s.promoRank, function (v) { s.promoRank = parseInt(v, 10); });
+      if (mode === 'ffa') {
+        selectField('Winner', 'How the game is decided',
+          [['points', 'Most points'], ['survival', 'Last king standing']], s.winCondition, function (v) { s.winCondition = v; });
+      } else {
+        vo.appendChild(h('p', { class: 'muted', style: 'margin:8px 0 0;font-size:13px' },
+          'Partners sit opposite each other: <b>Red + Yellow</b> (Team Sun) vs <b>Blue + Green</b> (Team Moon). Checkmate either enemy king to win.'));
+      }
+    }
+  }
+
+  function timeSpec(s) {
+    if (s.time === 'none') return null;
+    if (s.time === 'custom') return { min: Math.max(1, +s.customMin || 10), inc: Math.max(0, +s.customInc || 0) };
+    var p = s.time.split('+');
+    return { min: +p[0], inc: +p[1] };
+  }
+
+  /* ================================================================== */
+  /*  Game lifecycle                                                     */
+  /* ================================================================== */
+  function modeOf() { return MODES[app.setup.mode]; }
+  function seatCount() { return app.setup.players.length; }
+  function isFour() { return modeOf().four; }
+  function ctrl(seat) { return app.setup.players[seat].ctrl; }
+  function isHuman(seat) { return ctrl(seat) === 'human'; }
+  function seatName(seat) { return app.setup.players[seat].name || modeOf().seats[seat]; }
+  function seatColor(seat) { return app.setup.players[seat].color; }
+  function alive(seat) { return isFour() ? app.game.state.alive[seat] : true; }
+  function humanSeats() {
+    var r = [];
+    for (var i = 0; i < seatCount(); i++) if (isHuman(i) && alive(i)) r.push(i);
+    return r;
+  }
+  function gameOver() { return app.game.isOver(); }
+  function gameResult() { return isFour() ? app.game.state.result : app.game.result(); }
+
+  function newGame(setup, savedGame, savedClocks) {
+    cancelBot();
+    app.setup = setup;
+    if (savedGame) {
+      app.game = savedGame.kind === 'four' ? FourGame.deserialize(savedGame) : ClassicGame.deserialize(savedGame);
+    } else if (setup.mode === 'classic') {
+      app.game = new ClassicGame({ odds: setup.odds });
+    } else {
+      app.game = new FourGame({ mode: setup.mode, promoRank: setup.promoRank, winCondition: setup.winCondition });
+    }
+    var t = timeSpec(setup);
+    app.inc = t ? t.inc * 1000 : 0;
+    app.clocks = savedClocks || (t ? setup.players.map(function () { return t.min * 60000; }) : null);
+    app.selected = null; app.targets = []; app.hint = null; app.review = null;
+    app.finished = gameOver();
+    app.manualRot = null;
+    app.lastMover = null;
+    $('#boardFrame').classList.toggle('four', isFour());
+    $('#boardFrame').classList.toggle('classic', !isFour());
+    $('#moveList').classList.toggle('four', isFour());
+    show('game');
+    setupBoard(desiredRotation(true));
+    renderAll();
+    if (!app.finished) {
+      startClock();
+      afterTurnChange(true);
+    }
+  }
+
+  function desiredRotation(initial) {
+    var m = modeOf();
+    if (!S.autoRotate) {
+      if (app.manualRot !== null) return app.manualRot;
+      var hs = humanSeats();
+      return hs.length ? m.homeRot[hs[0]] : 0;
+    }
+    var humans = humanSeats();
+    var turn = app.game.turn();
+    if (humans.length === 0) return app.board ? app.board.r : 0;
+    if (humans.length === 1) return m.homeRot[humans[0]];
+    if (isHuman(turn)) return m.homeRot[turn];
+    return initial ? m.homeRot[humans[0]] : app.board.r;
+  }
+
+  function setupBoard(rot) {
+    var g = app.game;
+    app.board.setup(g.size, rot, function (x, y) { return g.isValid(x, y); });
+  }
+
+  function maybeRotate() {
+    var want = desiredRotation(false);
+    if (want !== app.board.r) {
+      setupBoard(want);
+      var f = $('#boardFrame');
+      f.classList.remove('spin'); void f.offsetWidth; f.classList.add('spin');
+    }
+  }
+
+  function afterTurnChange(initial) {
+    if (gameOver()) return;
+    var turn = app.game.turn();
+    if (S.autoRotate) maybeRotate();
+    renderAll();
+    if (!isHuman(turn)) { scheduleBot(); return; }
+    var humans = humanSeats();
+    if (!initial && S.passScreen && humans.length >= 2 && app.lastMover !== null && app.lastMover !== turn) {
+      showPass(turn);
+    } else if (!initial && humans.length >= 2) {
+      Sound.play('turn');
+    }
+  }
+
+  /* ---------------- moves ---------------- */
+  function onPress(sq) {
+    if (app.review !== null) { exitReview(); return false; }
+    if (gameOver() || app.passOpen) return false;
+    var turn = app.game.turn();
+    if (!isHuman(turn)) return false;
+    Sound.unlock();
+    if (app.selected && app.targets.some(function (t) { return t.to[0] === sq[0] && t.to[1] === sq[1]; })) {
+      tryMove(app.selected, sq);
+      return false;
+    }
+    var p = app.game.pieceAt(sq[0], sq[1]);
+    if (p && !p.dead && p.o === turn) {
+      app.selected = sq;
+      app.targets = app.game.legalMovesFrom(sq[0], sq[1]);
+      renderBoard();
+      return true;
+    }
+    if (app.selected) { app.selected = null; app.targets = []; renderBoard(); }
+    return false;
+  }
+
+  function onDrop(from, to) {
+    if (gameOver() || app.passOpen || app.review !== null) return false;
+    var targets = app.game.legalMovesFrom(from[0], from[1]);
+    var ok = targets.some(function (t) { return t.to[0] === to[0] && t.to[1] === to[1]; });
+    if (!ok) { Sound.play('illegal'); return false; }
+    app.animNext = 'none';
+    tryMove(from, to);
+    return true;
+  }
+
+  function tryMove(from, to) {
+    var t = app.game.legalMovesFrom(from[0], from[1]).filter(function (m) { return m.to[0] === to[0] && m.to[1] === to[1]; })[0];
+    if (!t) return;
+    if (t.promo) {
+      showPromo(app.game.turn(), function (type) { commitMove(from, to, type); });
+    } else commitMove(from, to, null);
+  }
+
+  function commitMove(from, to, promo) {
+    var g = app.game;
+    var mover = g.turn();
+    var piece = g.pieceAt(from[0], from[1]);
+    var rec = g.move(from, to, promo);
+    if (!rec) { Sound.play('illegal'); return; }
+    app.lastMover = mover;
+    // animation
+    if (app.animNext === 'none') app.animNext = null;
+    else {
+      var anim = { from: from, to: to };
+      if (rec.castle) anim.rook = rec.castle;
+      else if (piece && piece.t === 'k' && !isFour() && Math.abs(to[0] - from[0]) === 2) {
+        var y = from[1], ks = to[0] > from[0];
+        anim.rook = { from: [ks ? 7 : 0, y], to: [ks ? 5 : 3, y] };
+      }
+      app.animNext = anim;
+    }
+    if (app.clocks && app.inc) app.clocks[mover] += app.inc;
+    app.selected = null; app.targets = []; app.hint = null;
+    playMoveSounds(rec, piece);
+    announceEvents(rec);
+    afterMove();
+  }
+
+  function playMoveSounds(rec, piece) {
+    var mate = rec.events.some(function (e) { return e.type === 'mate'; });
+    if (/^O-O/.test(rec.san)) Sound.play('castle');
+    else if (rec.captured) Sound.play('capture');
+    else Sound.play('move');
+    if (rec.promo || /=/.test(rec.san)) setTimeout(function () { Sound.play('promote'); }, 120);
+    if (mate) setTimeout(function () { Sound.play('eliminate'); }, 150);
+    else if (rec.check) setTimeout(function () { Sound.play('check'); }, 90);
+  }
+
+  function announceEvents(rec) {
+    var msgs = [];
+    (rec.events || []).forEach(function (e) {
+      if (!isFour()) return;
+      var n = seatName(e.seat);
+      if (e.type === 'mate') msgs.push(n + ' is checkmated');
+      else if (e.type === 'stalemate') msgs.push(n + ' is stalemated');
+      else if (e.type === 'timeout') msgs.push(n + ' ran out of time');
+      else if (e.type === 'resign') msgs.push(n + ' resigned');
+    });
+    if (msgs.length && !gameOver()) { toast(msgs.join(' · '), 2200); Sound.play('eliminate'); }
+    else if (rec.check && !gameOver()) toast('Check!', 800);
+  }
+
+  function afterMove() {
+    persist();
+    if (gameOver()) { renderAll(); endGame(); return; }
+    afterTurnChange(false);
+  }
+
+  /* ---------------- bots ---------------- */
+  function cancelBot() { app.botToken++; clearTimeout(app.botTimer); }
+  function scheduleBot() {
+    cancelBot();
+    var token = app.botToken;
+    var seat = app.game.turn();
+    var level = parseInt(ctrl(seat).replace('bot', ''), 10) || 2;
+    setStatus(seatName(seat) + ' is thinking…', seat);
+    app.botTimer = setTimeout(function () {
+      if (token !== app.botToken || gameOver() || app.game.turn() !== seat || app.review !== null) return;
+      if (app.passOpen || isOverlayOpen()) { scheduleBot(); return; }
+      var t0 = Date.now();
+      var m = isFour() ? app.game.botMove(level) : app.game.bestMove(level);
+      var wait = Math.max(0, (isFour() ? 380 : 450) - (Date.now() - t0));
+      setTimeout(function () {
+        if (token !== app.botToken || !m || gameOver()) return;
+        commitMove(m.from, m.to, m.promo);
+      }, wait);
+    }, 60);
+  }
+
+  /* ---------------- clocks ---------------- */
+  function startClock() {
+    clearInterval(app.clockTimer);
+    app.lastTick = performance.now();
+    if (!app.clocks) return;
+    app.clockTimer = setInterval(tick, 100);
+  }
+  function clocksPaused() {
+    return app.paused || app.passOpen || isOverlayOpen() || document.hidden || app.screen !== 'game' || app.review !== null;
+  }
+  function tick() {
+    var now = performance.now();
+    var dt = now - app.lastTick;
+    app.lastTick = now;
+    if (!app.clocks || gameOver() || clocksPaused()) return;
+    var t = app.game.turn();
+    var before = app.clocks[t];
+    app.clocks[t] = Math.max(0, app.clocks[t] - dt);
+    if (before > 10000 && app.clocks[t] <= 10000 && isHuman(t)) Sound.play('tick');
+    if (app.clocks[t] <= 0) {
+      cancelBot();
+      var rec = app.game.forfeit(t, 'timeout');
+      app.lastMover = t;
+      if (rec) { toast(seatName(t) + ' ran out of time', 1800); Sound.play('eliminate'); }
+      afterMove();
+    }
+    updateClocks();
+  }
+  function fmtClock(ms) {
+    if (ms <= 0) return '0:00';
+    var s = ms / 1000;
+    if (s < 10) return '0:0' + s.toFixed(1);
+    var m = Math.floor(s / 60), sec = Math.floor(s % 60);
+    if (m >= 60) return Math.floor(m / 60) + ':' + ('0' + (m % 60)).slice(-2) + ':' + ('0' + sec).slice(-2);
+    return m + ':' + ('0' + sec).slice(-2);
+  }
+  function updateClocks() {
+    if (!app.clocks) return;
+    $$('.seat-tag .clock').forEach(function (el) {
+      var s = +el.dataset.seat;
+      el.textContent = fmtClock(app.clocks[s]);
+      el.classList.toggle('low', app.clocks[s] < 20000);
+    });
+  }
+
+  /* ---------------- end of game ---------------- */
+  function resultText(r) {
+    if (!r) return '';
+    if (r.draw) return 'Draw';
+    var names = r.winners.map(seatName);
+    if (app.setup.mode === 'teams') return names.join(' & ') + ' win';
+    if (names.length > 1) return names.join(' & ') + ' share the win';
+    return names[0] + ' wins';
+  }
+
+  function endGame() {
+    cancelBot();
+    if (app.finished) return;
+    app.finished = true;
+    var r = gameResult();
+    var mode = app.setup.mode;
+    // stats for named humans
+    app.setup.players.forEach(function (p, i) {
+      if (p.ctrl !== 'human') return;
+      var outcome = r.draw ? 'draw' : r.winners.indexOf(i) >= 0 ? 'win' : 'loss';
+      Store.recordResult(p.name, mode, outcome, isFour() && mode === 'ffa' ? { points: app.game.state.score[i] } : null);
+    });
+    Store.addToArchive({
+      date: Date.now(), mode: mode,
+      players: app.setup.players.map(function (p) { return { name: p.name, ctrl: p.ctrl, color: p.color }; }),
+      result: resultText(r) + ' · ' + r.reason,
+      score: isFour() ? app.game.state.score.slice() : null,
+      setup: app.setup,
+      save: app.game.serialize(),
+      plies: app.game.plyCount()
+    });
+    persist();
+    Sound.play('end');
+    var humanWon = !r.draw && r.winners.some(function (w) { return isHuman(w); });
+    if (humanWon || humanSeats().length === 0 || (!r.draw && app.setup.players.every(function (p) { return p.ctrl === 'human'; }))) confetti();
+    setTimeout(showResult, 650);
+  }
+
+  function showResult() {
+    var r = gameResult();
+    if (!r) return;
+    var body = h('div');
+    var crownColor = r.draw ? '#d9a94e' : seatColor(r.winners[0]);
+    body.appendChild(h('div', { class: 'result-hero' },
+      '<div class="crown"><img alt="" style="width:64px;height:64px" src="' + Pieces.url('k', crownColor, S.pieceStyle) + '"></div>' +
+      '<h2>' + esc(resultText(r)) + '</h2><p>by ' + esc(r.reason) + ' · ' + app.game.plyCount() + ' moves</p>'));
+    if (isFour()) {
+      var rows = [0, 1, 2, 3].map(function (i) { return i; });
+      if (app.setup.mode === 'ffa') rows.sort(function (a, b) { return app.game.state.score[b] - app.game.state.score[a]; });
+      var t = '<table class="table"><tr><th>Player</th><th>' + (app.setup.mode === 'teams' ? 'Team' : 'Status') + '</th><th class="num">' + (app.setup.mode === 'ffa' ? 'Points' : '') + '</th></tr>';
+      rows.forEach(function (i) {
+        var st = outLabel(app.game.state.out[i]) || 'standing';
+        t += '<tr><td><span class="swatch-dot" style="display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;background:' + seatColor(i) + '"></span>' + esc(seatName(i)) + '</td><td>' +
+          (app.setup.mode === 'teams' ? (i % 2 ? 'Moon' : 'Sun') : esc(st)) + '</td><td class="num">' + (app.setup.mode === 'ffa' ? app.game.state.score[i] : '') + '</td></tr>';
+      });
+      body.appendChild(h('div', {}, t + '</table>'));
+    }
+    var row = h('div', { class: 'btn-row' });
+    row.appendChild(h('button', { class: 'primary', onclick: function () { closeModal(); rematch(false); } }, 'Rematch'));
+    if (!isFour()) row.appendChild(h('button', { class: 'ghost', onclick: function () { closeModal(); rematch(true); } }, 'Swap sides'));
+    else row.appendChild(h('button', { class: 'ghost', onclick: function () { closeModal(); rematch(true); } }, 'Rotate seats'));
+    body.appendChild(row);
+    var row2 = h('div', { class: 'btn-row' });
+    row2.appendChild(h('button', { class: 'ghost', onclick: function () { closeModal(); enterReview(0); } }, 'Replay game'));
+    row2.appendChild(h('button', { class: 'ghost', onclick: function () { closeModal(); exportGame(); } }, 'Export'));
+    row2.appendChild(h('button', { class: 'ghost', onclick: function () { closeModal(); goHome(); } }, 'Home'));
+    body.appendChild(row2);
+    openModal('Game over', body);
+  }
+
+  function rematch(rotate) {
+    var s = JSON.parse(JSON.stringify(app.setup));
+    if (rotate) {
+      if (s.players.length === 2) s.players.reverse();
+      else s.players.unshift(s.players.pop());
+      // colours stay with the seat, names/controllers move
+      var cols = app.setup.players.map(function (p) { return p.color; });
+      s.players.forEach(function (p, i) { p.color = cols[i]; });
+    }
+    Store.saveSetup(s.mode, s);
+    newGame(s);
+  }
+
+  /* ---------------- resign / draw / undo / hint ---------------- */
+  function actingSeat() {
+    var t = app.game.turn();
+    if (isHuman(t)) return t;
+    var hs = humanSeats();
+    return hs.length ? hs[0] : t;
+  }
+
+  function resign() {
+    if (gameOver()) return;
+    var seat = actingSeat();
+    confirmDialog('Resign?', esc(seatName(seat)) + ' will ' + (isFour() && app.setup.mode === 'ffa' ? 'leave the game. Their pieces turn grey.' : 'lose the game.'), 'Resign', function () {
+      cancelBot();
+      app.lastMover = seat;
+      var rec = app.game.forfeit(seat, 'resign');
+      if (rec) announceEvents(rec);
+      afterMove();
+    });
+  }
+
+  function offerDraw() {
+    if (gameOver()) return;
+    var others = humanSeats().length > 1 ? 'Do all players agree to a draw?' : 'End the game as a draw?';
+    if (humanSeats().length === 1 && !isFour()) {
+      // the computer accepts only if it is not clearly winning
+      var bot = 1 - humanSeats()[0];
+      var bal = materialBalance();
+      var botAdv = bot === 0 ? bal : -bal;
+      if (botAdv > 1) { toast('The computer declines', 1400); return; }
+    }
+    confirmDialog('Draw', others, 'Agree draw', function () {
+      cancelBot();
+      app.game.agreeDraw();
+      afterMove();
+    });
+  }
+
+  function undo() {
+    if (!app.game || !app.game.canUndo()) return;
+    if (app.review !== null) exitReview();
+    cancelBot();
+    hidePass();
+    app.game.undo();
+    // with computer players, step back to the last human turn
+    var guard = 0;
+    while (humanSeats().length && !isHuman(app.game.turn()) && app.game.canUndo() && guard++ < 8) app.game.undo();
+    if (!humanSeats().length && app.game.canUndo() && guard === 0) { /* bots only: one ply */ }
+    app.finished = gameOver();
+    app.selected = null; app.targets = []; app.hint = null; app.animNext = null;
+    app.lastMover = null;
+    Sound.play('click');
+    persist();
+    renderAll();
+    if (!gameOver()) afterTurnChange(true);
+  }
+
+  function hint() {
+    if (gameOver() || !isHuman(app.game.turn())) return;
+    setStatus('Looking for a good move…', app.game.turn());
+    setTimeout(function () {
+      var m = isFour() ? app.game.botMove(2) : app.game.bestMove(3, 900);
+      if (!m) return;
+      app.hint = { from: m.from, to: m.to };
+      renderAll();
+      setTimeout(function () { app.hint = null; renderBoard(); }, 2600);
+    }, 30);
+  }
+
+  function materialBalance() {
+    var bal = 0;
+    for (var y = 0; y < 8; y++) for (var x = 0; x < 8; x++) {
+      var p = app.game.pieceAt(x, y);
+      if (p) bal += (p.o === 0 ? 1 : -1) * VALUE[p.t];
+    }
+    return bal;
+  }
+
+  /* ---------------- review ---------------- */
+  function enterReview(ply) {
+    var n = app.game.plyCount();
+    ply = Math.max(0, Math.min(n, ply));
+    if (ply === n && app.finished === false) { exitReview(); return; }
+    app.review = ply;
+    app.selected = null; app.targets = [];
+    renderAll();
+  }
+  function exitReview() {
+    app.review = null;
+    renderAll();
+  }
+  function stepReview(d) {
+    var n = app.game.plyCount();
+    var cur = app.review === null ? n : app.review;
+    var next = Math.max(0, Math.min(n, cur + d));
+    if (next === n) { app.review = gameOver() ? n : null; renderAll(); return; }
+    app.review = next;
+    var rec = app.game.history[next];
+    renderAll();
+    if (rec && d > 0) Sound.play(rec.captured ? 'capture' : 'move');
+  }
+
+  /* ================================================================== */
+  /*  Rendering                                                          */
+  /* ================================================================== */
+  function pieceAngleFn() {
+    var m = modeOf(), r = app.board.r;
+    return function (o) {
+      if (!S.tableMode) return 0;
+      return (((m.homeRot[o] - r) % 4) + 4) % 4 * 90;
+    };
+  }
+
+  function boardView() {
+    var g = app.game, turn = g.turn();
+    var v = {
+      pieceUrl: function (t, o, dead) { return Pieces.url(t, seatColor(o), S.pieceStyle, dead); },
+      pieceAngle: pieceAngleFn(),
+      showLegal: S.showLegal,
+      showLastMove: S.showLastMove,
+      animMs: S.animations ? S.animSpeed : 0
+    };
+    if (app.review !== null && app.review < g.plyCount()) {
+      if (isFour()) {
+        var st = g.stateAt(app.review);
+        v.pieceAt = function (x, y) { var p = st.board[y * 14 + x]; return p ? { t: p.t, o: p.o, dead: !!p.d } : null; };
+        v.lastMove = st.lastMove;
+        v.checks = [];
+      } else {
+        var cv = g.viewAt(app.review);
+        v.pieceAt = cv.pieceAt; v.lastMove = cv.lastMove; v.checks = cv.checks;
+      }
+      return v;
+    }
+    v.pieceAt = function (x, y) { return g.pieceAt(x, y); };
+    v.lastMove = isFour() ? g.state.lastMove : g.lastMove();
+    v.checks = g.kingInCheck();
+    v.selected = app.selected;
+    v.targets = app.targets;
+    v.hint = app.hint;
+    v.movable = function (p) { return !gameOver() && p.o === turn && isHuman(turn) && app.review === null; };
+    if (app.animNext && app.animNext !== 'none') { v.animate = app.animNext; }
+    app.animNext = null;
+    return v;
+  }
+
+  function renderBoard() { app.board.render(boardView()); }
+
+  function renderAll() {
+    renderBoard();
+    renderTags();
+    renderMoves();
+    renderScoreboard();
+    updateStatus();
+    updateButtons();
+  }
+
+  function setStatus(text, seat) {
+    $('#statusText').textContent = text;
+    var d = $('#turnDot');
+    if (seat === null || seat === undefined) { d.style.background = 'transparent'; d.style.color = 'transparent'; }
+    else { d.style.background = seatColor(seat); d.style.color = seatColor(seat); }
+  }
+
+  function updateStatus() {
+    var g = app.game;
+    if (app.review !== null && app.review < g.plyCount()) {
+      setStatus('Replay · move ' + app.review + ' of ' + g.plyCount(), null);
+      return;
+    }
+    if (gameOver()) {
+      var r = gameResult();
+      setStatus(resultText(r) + ' · ' + r.reason, r.draw ? null : r.winners[0]);
+      return;
+    }
+    var t = g.turn();
+    var inCheck = g.kingInCheck().some(function (k) { var p = g.pieceAt(k[0], k[1]); return p && p.o === t; });
+    setStatus(seatName(t) + (isHuman(t) ? ' to move' : ' is thinking…') + (inCheck ? ' · check!' : ''), t);
+  }
+
+  function updateButtons() {
+    var g = app.game, over = gameOver();
+    $('#gUndo').disabled = !g.canUndo();
+    $('#gHint').disabled = over || !isHuman(g.turn());
+    $('#gDraw').disabled = over;
+    $('#gResign').disabled = over || !humanSeats().length;
+    var n = g.plyCount(), cur = app.review === null ? n : app.review;
+    $('#rvFirst').disabled = $('#rvPrev').disabled = cur <= 0;
+    $('#rvNext').disabled = $('#rvLast').disabled = cur >= n;
+  }
+
+  function capturedBy(seat) {
+    var hist = app.game.history.slice(0, app.review === null ? undefined : app.review);
+    return hist.filter(function (r) { return r.seat === seat && r.captured && !r.captured.dead; }).map(function (r) { return r.captured; });
+  }
+
+  function renderTags() {
+    var wrap = $('#seatTags');
+    wrap.innerHTML = '';
+    var g = app.game, m = modeOf(), r = app.board.r;
+    var turn = g.turn(), over = gameOver();
+    var sides = ['c-bl', 'c-tl', 'c-tr', 'c-br'];
+    for (var s = 0; s < seatCount(); s++) {
+      var tag = h('div', { class: 'seat-tag' });
+      var side = (((m.homeRot[s] - r) % 4) + 4) % 4;
+      if (isFour()) {
+        tag.classList.add(sides[side]);
+        if (S.tableMode) tag.style.transform = 'rotate(' + side * 90 + 'deg)';
+      } else {
+        tag.classList.add(side === 0 ? 'bottom' : 'top');
+        if (S.tableMode && side === 2) tag.classList.add('flipped');
+      }
+      if (!over && s === turn && app.review === null) tag.classList.add('active');
+      var out = isFour() && !g.state.alive[s];
+      if (out) tag.classList.add('out');
+      var who = '<div class="who"><span class="swatch-dot" style="background:' + seatColor(s) + '"></span><span class="nm">' +
+        esc(seatName(s)) + (isHuman(s) ? '' : '<i class="ic ic-bot" title="Computer"></i>') + '</span></div>';
+      var meta = '';
+      if (isFour()) {
+        var info = out ? esc(outLabel(g.state.out[s])) : app.setup.mode === 'ffa' ? '<span class="pts">' + g.state.score[s] + ' pts</span>' : '<span class="badge">' + (s % 2 ? 'Moon' : 'Sun') + '</span>';
+        meta = '<div class="meta"><span>' + info + '</span>' + (app.clocks ? '<span class="clock" data-seat="' + s + '"></span>' : '') + '</div>';
+      } else {
+        var caps = capturedBy(s);
+        var order = { q: 0, r: 1, b: 2, n: 3, p: 4 };
+        caps.sort(function (a, b) { return order[a.t] - order[b.t]; });
+        var bal = materialBalance();
+        var adv = s === 0 ? bal : -bal;
+        var capsHtml = caps.map(function (c) { return '<img alt="" src="' + Pieces.url(c.t, seatColor(c.o), S.pieceStyle) + '">'; }).join('') +
+          (adv > 0 ? '<b>+' + adv + '</b>' : '');
+        meta = '<div class="meta"><span class="caps">' + capsHtml + '</span>' + (app.clocks ? '<span class="clock" data-seat="' + s + '"></span>' : '') + '</div>';
+      }
+      tag.innerHTML = who + meta;
+      wrap.appendChild(tag);
+    }
+    updateClocks();
+  }
+
+  function renderScoreboard() {
+    var sb = $('#scoreboard');
+    sb.innerHTML = '';
+    if (!isFour()) return;
+    var g = app.game;
+    for (var s = 0; s < 4; s++) {
+      var out = !g.state.alive[s];
+      var right = app.setup.mode === 'ffa' ? g.state.score[s] : (s % 2 ? 'Moon' : 'Sun');
+      sb.appendChild(h('div', { class: 'score-row' + (out ? ' out' : '') },
+        '<span class="swatch-dot" style="width:10px;height:10px;border-radius:50%;background:' + seatColor(s) + '"></span>' +
+        '<span>' + esc(seatName(s)) + (out ? ' · ' + esc(outLabel(g.state.out[s])) : '') + '</span><b>' + right + '</b>'));
+    }
+  }
+
+  function renderMoves() {
+    var ol = $('#moveList');
+    ol.innerHTML = '';
+    var hist = app.game.history;
+    var cur = (app.review === null ? hist.length : app.review) - 1;
+    function cell(rec, i) {
+      var c = h('li', { class: 'mv' + (i === cur ? ' cur' : '') });
+      c.innerHTML = (isFour() ? '<i style="background:' + seatColor(rec.seat) + '"></i>' : '') + esc(rec.san);
+      c.addEventListener('click', function () { enterReview(i + 1); });
+      return c;
+    }
+    if (!isFour()) {
+      var startBlack = app.game.startFen && / b /.test(app.game.startFen);
+      var num = 1, i = 0;
+      if (startBlack && hist.length) {
+        ol.appendChild(h('li', { class: 'num' }, '1.'));
+        ol.appendChild(h('li', { class: 'mv' }, '…'));
+        ol.appendChild(cell(hist[0], 0));
+        i = 1; num = 2;
+      }
+      for (; i < hist.length; i += 2, num++) {
+        ol.appendChild(h('li', { class: 'num' }, num + '.'));
+        ol.appendChild(cell(hist[i], i));
+        if (hist[i + 1]) ol.appendChild(cell(hist[i + 1], i + 1));
+        else ol.appendChild(h('li'));
+      }
+    } else {
+      var round = 0, col = 4, prev = 99;
+      hist.forEach(function (rec, idx) {
+        if (rec.seat <= prev) {
+          // fill remainder of previous row
+          if (round > 0) for (var k = col; k < 4; k++) ol.appendChild(h('li'));
+          round++;
+          ol.appendChild(h('li', { class: 'num' }, round + '.'));
+          col = 0;
+        }
+        for (; col < rec.seat; col++) ol.appendChild(h('li'));
+        ol.appendChild(cell(rec, idx));
+        col = rec.seat + 1;
+        prev = rec.seat;
+      });
+    }
+    var curEl = ol.querySelector('.cur');
+    if (app.review === null) ol.scrollTop = ol.scrollHeight;
+    else if (curEl) curEl.scrollIntoView({ block: 'nearest' });
+  }
+
+  /* ================================================================== */
+  /*  Overlays                                                           */
+  /* ================================================================== */
+  function isOverlayOpen() {
+    return !$('#modal').classList.contains('hidden') || !$('#promo').classList.contains('hidden');
+  }
+
+  function openModal(title, bodyEl, onClose) {
+    $('#modalTitle').textContent = title;
+    var b = $('#modalBody');
+    b.innerHTML = '';
+    if (typeof bodyEl === 'string') b.innerHTML = bodyEl; else b.appendChild(bodyEl);
+    $('#modal').classList.remove('hidden');
+    app.modalClose = onClose || null;
+  }
+  function closeModal() {
+    $('#modal').classList.add('hidden');
+    var cb = app.modalClose; app.modalClose = null;
+    if (cb) cb();
+  }
+
+  function confirmDialog(title, text, okLabel, onOk) {
+    var body = h('div');
+    body.appendChild(h('p', {}, text));
+    var row = h('div', { class: 'btn-row' });
+    row.appendChild(h('button', { class: 'ghost', onclick: closeModal }, 'Cancel'));
+    row.appendChild(h('button', { class: 'primary', onclick: function () { closeModal(); onOk(); } }, okLabel));
+    body.appendChild(row);
+    openModal(title, body);
+  }
+
+  function showPromo(seat, cb) {
+    var box = $('#promoChoices');
+    box.innerHTML = '';
+    ['q', 'r', 'b', 'n'].forEach(function (t) {
+      var b = h('button', { 'aria-label': { q: 'Queen', r: 'Rook', b: 'Bishop', n: 'Knight' }[t] });
+      b.style.backgroundImage = 'url("' + Pieces.url(t, seatColor(seat), S.pieceStyle) + '")';
+      b.addEventListener('click', function () { $('#promo').classList.add('hidden'); cb(t); });
+      box.appendChild(b);
+    });
+    $('#promo').classList.remove('hidden');
+  }
+
+  function showPass(seat) {
+    app.passOpen = true;
+    $('#passName').textContent = seatName(seat);
+    var d = $('#passDot');
+    d.style.background = seatColor(seat); d.style.color = seatColor(seat);
+    var seatLabel = MODES[app.setup.mode].seats[seat];
+    var sub = (seatName(seat) === seatLabel ? '' : seatLabel) + (app.setup.mode === 'teams' ? ' · Team ' + (seat % 2 ? 'Moon' : 'Sun') : '');
+    if (app.clocks) sub += (sub ? ' · ' : '') + fmtClock(app.clocks[seat]) + ' left';
+    sub = sub.replace(/^ · /, '');
+    $('#passSub').textContent = sub;
+    $('#pass').classList.remove('hidden');
+    Sound.play('turn');
+  }
+  function hidePass() {
+    app.passOpen = false;
+    $('#pass').classList.add('hidden');
+    app.lastTick = performance.now();
+  }
+
+  function toast(text, ms) {
+    var t = $('#toast');
+    t.textContent = text;
+    t.classList.add('show');
+    clearTimeout(app.toastTimer);
+    app.toastTimer = setTimeout(function () { t.classList.remove('show'); }, ms || 1200);
+  }
+
+  /* ---------------- confetti ---------------- */
+  function confetti() {
+    if (!S.animations) return;
+    var c = $('#confetti'), ctx = c.getContext('2d');
+    var W = c.width = innerWidth * devicePixelRatio, H = c.height = innerHeight * devicePixelRatio;
+    var cols = ['#f6d98f', '#d9a94e', '#b5812f', '#fff3d6', '#8f5f24'];
+    var parts = [];
+    for (var i = 0; i < 160; i++) {
+      parts.push({ x: W / 2 + (Math.random() - .5) * W * .3, y: H * .35, vx: (Math.random() - .5) * 18 * devicePixelRatio,
+        vy: (-Math.random() * 16 - 6) * devicePixelRatio, s: (4 + Math.random() * 6) * devicePixelRatio, r: Math.random() * 6, vr: (Math.random() - .5) * .3, c: cols[i % cols.length] });
+    }
+    var t0 = performance.now();
+    (function frame(t) {
+      var el = t - t0;
+      ctx.clearRect(0, 0, W, H);
+      parts.forEach(function (p) {
+        p.vy += .45 * devicePixelRatio; p.vx *= .99; p.x += p.vx; p.y += p.vy; p.r += p.vr;
+        ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.r);
+        ctx.globalAlpha = Math.max(0, 1 - el / 2800);
+        ctx.fillStyle = p.c; ctx.fillRect(-p.s / 2, -p.s / 4, p.s, p.s / 2); ctx.restore();
+      });
+      if (el < 2800) requestAnimationFrame(frame); else ctx.clearRect(0, 0, W, H);
+    })(t0);
+  }
+
+  /* ================================================================== */
+  /*  Persistence & export                                               */
+  /* ================================================================== */
+  function persist() {
+    if (!app.game) return;
+    Store.saveGame({
+      setup: app.setup, game: app.game.serialize(), clocks: app.clocks,
+      ply: app.game.plyCount(), finished: gameOver(), ts: Date.now()
+    });
+  }
+
+  function resume() {
+    var saved = Store.loadGame();
+    if (!saved) return;
+    try { newGame(saved.setup, saved.game, saved.clocks); }
+    catch (e) { console.error(e); Store.clearGame(); toast('Saved game could not be restored', 1600); refreshHome(); }
+  }
+
+  function gameText() {
+    var g = app.game;
+    if (!isFour()) {
+      var t = timeSpec(app.setup);
+      var d = new Date();
+      return g.pgn({
+        Event: 'Aurum Chess (local)', Site: 'This device',
+        Date: d.getFullYear() + '.' + ('0' + (d.getMonth() + 1)).slice(-2) + '.' + ('0' + d.getDate()).slice(-2),
+        White: seatName(0), Black: seatName(1), TimeControl: t ? (t.min * 60) + '+' + t.inc : '-'
+      });
+    }
+    var lines = ['Aurum Chess — ' + modeOf().title, 'Players: ' + [0, 1, 2, 3].map(function (s) { return modeOf().seats[s] + ' ' + seatName(s); }).join(', ')];
+    var r = gameResult();
+    if (r) lines.push('Result: ' + resultText(r) + ' (' + r.reason + ')');
+    if (app.setup.mode === 'ffa') lines.push('Points: ' + [0, 1, 2, 3].map(function (s) { return seatName(s) + ' ' + g.state.score[s]; }).join(', '));
+    lines.push('');
+    var round = 0, prev = 99, line = '';
+    g.history.forEach(function (rec) {
+      if (rec.seat <= prev) { if (line) lines.push(line); round++; line = round + '.'; }
+      line += ' ' + rec.san;
+      prev = rec.seat;
+    });
+    if (line) lines.push(line);
+    return lines.join('\n');
+  }
+
+  function download(name, text, type) {
+    var blob = new Blob([text], { type: type || 'text/plain' });
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    document.body.appendChild(a); a.click();
+    setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+  }
+
+  function exportGame() {
+    var text = gameText();
+    var body = h('div');
+    body.appendChild(h('p', { class: 'muted' }, isFour() ? 'Move record of this game.' : 'PGN — opens in any chess program.'));
+    var ta = h('textarea', { class: 'code', readonly: 'readonly' });
+    ta.value = text;
+    body.appendChild(ta);
+    var row = h('div', { class: 'btn-row' });
+    row.appendChild(h('button', { class: 'ghost', onclick: function () {
+      ta.select();
+      (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).then(function () { toast('Copied', 900); }, function () { document.execCommand('copy'); toast('Copied', 900); });
+    } }, 'Copy'));
+    row.appendChild(h('button', { class: 'primary', onclick: function () {
+      download('aurum-' + app.setup.mode + '-' + Date.now() + (isFour() ? '.txt' : '.pgn'), text);
+    } }, 'Download'));
+    body.appendChild(row);
+    openModal('Export game', body);
+  }
+
+  /* ================================================================== */
+  /*  Settings / players / history / rules modals                        */
+  /* ================================================================== */
+  function toggleField(label, sub, key, after) {
+    var f = h('div', { class: 'field' });
+    f.appendChild(h('div', { class: 'lbl' }, '<span>' + label + '</span>' + (sub ? '<small>' + sub + '</small>' : '')));
+    var sw = h('label', { class: 'switch' });
+    var inp = h('input', { type: 'checkbox' });
+    inp.checked = !!S[key];
+    inp.addEventListener('change', function () { S[key] = inp.checked; saveSettings(); if (after) after(); });
+    sw.appendChild(inp); sw.appendChild(h('span'));
+    f.appendChild(sw);
+    return f;
+  }
+
+  function refreshGameView() {
+    if (app.screen === 'game' && app.game) {
+      if (S.autoRotate) setupBoard(desiredRotation(false)); else setupBoard(app.board.r);
+      renderAll();
+    }
+  }
+
+  function openSettings() {
+    var body = h('div');
+    body.appendChild(h('h4', {}, 'Board'));
+    var grid = h('div', { class: 'theme-grid' });
+    BOARD_THEMES.forEach(function (t) {
+      var b = h('button', { class: 'theme-opt' + (S.boardTheme === t[0] ? ' active' : '') });
+      var mini = h('div', { class: 'mini' });
+      mini.style.background = 'repeating-conic-gradient(var(--sq-dark) 0 25%, var(--sq-light) 0 50%) 0 0 / 28px 28px';
+      mini.style.boxShadow = '0 0 0 3px var(--frame)';
+      b.appendChild(mini);
+      b.appendChild(document.createTextNode(t[1]));
+      mini.style.cssText += ';' + themeVars(t[0]);
+      b.addEventListener('click', function () {
+        S.boardTheme = t[0]; saveSettings();
+        $$('.theme-opt', grid).forEach(function (x) { x.classList.remove('active'); });
+        b.classList.add('active');
+      });
+      grid.appendChild(b);
+    });
+    body.appendChild(grid);
+
+    body.appendChild(h('h4', {}, 'Pieces'));
+    var ps = h('div', { class: 'chips' });
+    [['gilded', 'Gilded'], ['flat', 'Flat classic']].forEach(function (o) {
+      var c = h('button', { class: 'chip' + (S.pieceStyle === o[0] ? ' active' : '') }, o[1]);
+      c.addEventListener('click', function () {
+        S.pieceStyle = o[0]; saveSettings();
+        $$('.chip', ps).forEach(function (x) { x.classList.remove('active'); }); c.classList.add('active');
+        renderColorRows(); refreshGameView();
+      });
+      ps.appendChild(c);
+    });
+    body.appendChild(ps);
+    var colorsBox = h('div');
+    body.appendChild(colorsBox);
+    function renderColorRows() {
+      colorsBox.innerHTML = '';
+      [['classic', 'Default colours · Classic', ['White', 'Black']], ['four', 'Default colours · Four players', ['Red', 'Blue', 'Yellow', 'Green']]].forEach(function (grp) {
+        colorsBox.appendChild(h('p', { class: 'muted', style: 'margin:12px 0 6px;font-size:13px' }, grp[1]));
+        var row = h('div', { class: 'color-row' });
+        S.seatColors[grp[0]].forEach(function (c, i) {
+          var sw = h('label', { class: 'swatch', title: grp[2][i] });
+          var img = h('img', { alt: '', src: Pieces.url('q', c, S.pieceStyle) });
+          var inp = h('input', { type: 'color', value: c });
+          inp.addEventListener('input', function () { S.seatColors[grp[0]][i] = inp.value; img.src = Pieces.url('q', inp.value, S.pieceStyle); });
+          inp.addEventListener('change', function () { saveSettings(); });
+          sw.appendChild(inp); sw.appendChild(img);
+          row.appendChild(sw);
+        });
+        colorsBox.appendChild(row);
+      });
+      var reset = h('button', { class: 'chip', style: 'margin-top:10px' }, 'Reset colours');
+      reset.addEventListener('click', function () { S.seatColors = JSON.parse(JSON.stringify(Store.DEFAULTS.seatColors)); saveSettings(); renderColorRows(); });
+      colorsBox.appendChild(reset);
+      colorsBox.appendChild(h('p', { class: 'muted', style: 'font-size:12px' }, 'Players can also pick their own colour on the setup screen before each game.'));
+    }
+    renderColorRows();
+
+    body.appendChild(h('h4', {}, 'Pass-and-play'));
+    body.appendChild(toggleField('Rotate board to the player to move', 'Each player sees their own side at the bottom', 'autoRotate', refreshGameView));
+    body.appendChild(toggleField('Table mode', 'Pieces face their owners — for a tablet lying flat between players (turn rotation off)', 'tableMode', refreshGameView));
+    body.appendChild(toggleField('Hand-off screen', 'Hide the board between turns until the next player is ready', 'passScreen'));
+
+    body.appendChild(h('h4', {}, 'Help & visuals'));
+    body.appendChild(toggleField('Show legal moves', '', 'showLegal', refreshGameView));
+    body.appendChild(toggleField('Highlight last move', '', 'showLastMove', refreshGameView));
+    body.appendChild(toggleField('Coordinates', '', 'showCoords'));
+    body.appendChild(toggleField('Animations', '', 'animations'));
+    body.appendChild(toggleField('Ambient glow', '', 'ambientGlow'));
+
+    body.appendChild(h('h4', {}, 'Sound'));
+    body.appendChild(toggleField('Sound effects', '', 'sound'));
+    var vf = h('div', { class: 'field' });
+    vf.appendChild(h('div', { class: 'lbl' }, '<span>Volume</span>'));
+    var vol = h('input', { type: 'range', min: 0, max: 1, step: 0.05, value: S.volume });
+    vol.addEventListener('change', function () { S.volume = +vol.value; saveSettings(); Sound.play('move'); });
+    vf.appendChild(vol);
+    body.appendChild(vf);
+
+    body.appendChild(h('h4', {}, 'Your data'));
+    body.appendChild(h('p', { class: 'muted', style: 'font-size:13px;margin:0 0 8px' }, 'Stored only in this browser. Back it up to move it to another device.'));
+    var dr = h('div', { class: 'chips' });
+    dr.appendChild(h('button', { class: 'chip', onclick: function () { download('aurum-chess-backup.json', Store.exportAll(), 'application/json'); } }, 'Export backup'));
+    var file = h('input', { type: 'file', accept: '.json,application/json', style: 'display:none' });
+    file.addEventListener('change', function () {
+      var f = file.files[0]; if (!f) return;
+      f.text().then(function (txt) {
+        try { Store.importAll(txt); S = Store.settings(); applySettings(); closeModal(); toast('Backup restored', 1200); }
+        catch (e) { toast('Not a valid backup', 1400); }
+      });
+    });
+    dr.appendChild(file);
+    dr.appendChild(h('button', { class: 'chip', onclick: function () { file.click(); } }, 'Import backup'));
+    dr.appendChild(h('button', { class: 'chip danger', onclick: function () {
+      confirmDialog('Reset settings', 'Restore all settings to their defaults?', 'Reset', function () { Store.resetSettings(); S = Store.settings(); applySettings(); refreshGameView(); });
+    } }, 'Reset settings'));
+    body.appendChild(dr);
+    openModal('Settings', body, function () { refreshGameView(); });
+  }
+
+  // Inline CSS variables of a theme (for previews).
+  var THEME_CACHE = {};
+  function themeVars(name) {
+    if (THEME_CACHE[name]) return THEME_CACHE[name];
+    var probe = h('div', { class: '' });
+    document.body.appendChild(probe);
+    var saved = document.body.className;
+    document.body.className = saved.replace(/\btheme-\S+/g, '') + ' theme-' + name;
+    var cs = getComputedStyle(document.body);
+    var v = '--sq-light:' + cs.getPropertyValue('--sq-light') + ';--sq-dark:' + cs.getPropertyValue('--sq-dark') + ';--frame:' + cs.getPropertyValue('--frame');
+    document.body.className = saved;
+    probe.remove();
+    THEME_CACHE[name] = v;
+    return v;
+  }
+
+  function openPlayers() {
+    var body = h('div');
+    var stats = Store.stats();
+    var keys = Object.keys(stats).sort(function (a, b) { return (stats[b].last || 0) - (stats[a].last || 0); });
+    var add = h('div', { class: 'field' });
+    var inp = h('input', { type: 'text', placeholder: 'New player name', maxlength: 24, style: 'flex:1;background:rgba(0,0,0,.25);border:1px solid var(--line);border-radius:10px;padding:10px 12px' });
+    add.appendChild(inp);
+    add.appendChild(h('button', { class: 'primary', onclick: function () { if (inp.value.trim()) { Store.addProfile(inp.value); openPlayers(); } } }, 'Add'));
+    body.appendChild(add);
+    if (!keys.length) {
+      body.appendChild(h('p', { class: 'muted' }, 'No players yet. Names you type on the setup screen are remembered here with their results.'));
+    } else {
+      var t = '<table class="table"><tr><th>Player</th><th class="num">Played</th><th class="num">W</th><th class="num">D</th><th class="num">L</th><th class="num">Win %</th><th class="num">Best streak</th><th></th></tr>';
+      keys.forEach(function (k) {
+        var p = stats[k], tot = { played: 0, won: 0, lost: 0, drawn: 0, best: 0 };
+        Object.keys(p.modes).forEach(function (m) {
+          var x = p.modes[m];
+          tot.played += x.played; tot.won += x.won; tot.lost += x.lost; tot.drawn += x.drawn; tot.best = Math.max(tot.best, x.best || 0);
+        });
+        var pct = tot.played ? Math.round(100 * tot.won / tot.played) + '%' : '—';
+        var per = Object.keys(p.modes).map(function (m) { var x = p.modes[m]; return MODES[m].title + ' ' + x.won + '/' + x.played + (m === 'ffa' && x.points ? ' · ' + x.points + ' pts' : ''); }).join(' · ');
+        t += '<tr><td><b>' + esc(p.name) + '</b><br><small class="muted">' + esc(per || 'no games yet') + '</small></td><td class="num">' + tot.played + '</td><td class="num">' + tot.won + '</td><td class="num">' + tot.drawn + '</td><td class="num">' + tot.lost + '</td><td class="num">' + pct + '</td><td class="num">' + tot.best + '</td>' +
+          '<td><button class="icon-btn sm" data-del="' + esc(k) + '" aria-label="Delete">×</button></td></tr>';
+      });
+      body.appendChild(h('div', { style: 'overflow-x:auto' }, t + '</table>'));
+      $$('[data-del]', body).forEach(function (b) {
+        b.addEventListener('click', function () {
+          var name = stats[b.dataset.del].name;
+          confirmDialog('Delete player', 'Remove ' + esc(name) + ' and their stats?', 'Delete', function () { Store.deleteProfile(name); openPlayers(); });
+        });
+      });
+    }
+    openModal('Players', body);
+  }
+
+  function openArchive() {
+    var body = h('div');
+    var list = Store.archive();
+    var imp = h('div', { class: 'chips', style: 'margin-bottom:12px' });
+    imp.appendChild(h('button', { class: 'chip', onclick: importPgnDialog }, 'Import PGN'));
+    if (list.length) imp.appendChild(h('button', { class: 'chip danger', onclick: function () { confirmDialog('Clear history', 'Delete all finished games?', 'Clear', function () { Store.clearArchive(); }); } }, 'Clear history'));
+    body.appendChild(imp);
+    if (!list.length) body.appendChild(h('p', { class: 'muted' }, 'Finished games appear here. Up to 30 are kept on this device.'));
+    list.forEach(function (e) {
+      var it = h('div', { class: 'archive-item' });
+      var names = e.players.map(function (p) { return '<span style="color:' + p.color + '">●</span> ' + esc(p.name); }).join(' &nbsp;');
+      it.innerHTML = '<div class="t"><b>' + MODES[e.mode].title + '</b><small>' + new Date(e.date).toLocaleString() + '</small></div>' +
+        '<div style="margin-top:4px">' + names + '</div><small>' + esc(e.result) + ' · ' + e.plies + ' moves</small>';
+      var acts = h('div', { class: 'acts' });
+      acts.appendChild(h('button', { class: 'chip', onclick: function () {
+        closeModal();
+        try {
+          newGame(e.setup, e.save, null);
+          app.finished = true;
+          enterReview(0);
+        } catch (err) { toast('Could not open game', 1400); }
+      } }, 'Replay'));
+      it.appendChild(acts);
+      body.appendChild(it);
+    });
+    openModal('Game history', body);
+  }
+
+  function importPgnDialog() {
+    var body = h('div');
+    body.appendChild(h('p', { class: 'muted' }, 'Paste a PGN to replay it or continue playing from its last position (pass-and-play).'));
+    var ta = h('textarea', { class: 'code', placeholder: '1. e4 e5 2. Nf3 Nc6 …' });
+    body.appendChild(ta);
+    var row = h('div', { class: 'btn-row' });
+    row.appendChild(h('button', { class: 'primary', onclick: function () {
+      try {
+        var r = ClassicGame.fromPgn(ta.value);
+        var s = defaultSetup('classic');
+        if (r.headers.White) s.players[0].name = r.headers.White;
+        if (r.headers.Black) s.players[1].name = r.headers.Black;
+        closeModal();
+        newGame(s, r.game.serialize(), null);
+      } catch (e) { toast('Could not read that PGN', 1500); }
+    } }, 'Open'));
+    body.appendChild(row);
+    openModal('Import PGN', body);
+  }
+
+  function openRules() {
+    openModal('How to play', [
+      '<h4>Playing on one device</h4>',
+      '<ul><li>Tap a piece, then tap a highlighted square — or drag it.</li>',
+      '<li>The board turns so whoever is to move sits at the bottom. Prefer a tablet flat on the table? Turn rotation off and switch on <b>Table mode</b> in Settings.</li>',
+      '<li>Turn on the <b>hand-off screen</b> to hide the board between turns and pause the clocks while the device changes hands.</li>',
+      '<li>Any seat can be a computer player, so you can fill empty chairs.</li>',
+      '<li>Your game saves after every move. Close the app and pick it up later.</li></ul>',
+      '<h4>Classic (1 v 1)</h4>',
+      '<p>Standard chess: castling, en passant, promotion, checkmate, stalemate, threefold repetition, the 50-move rule and insufficient material. <b>Handicap</b> games remove a white piece so a stronger player can give odds.</p>',
+      '<h4>Four Kingdoms (free-for-all)</h4>',
+      '<ul><li>Four armies on a cross-shaped 14×14 board. Turn order: Red → Blue → Yellow → Green.</li>',
+      '<li>Pawns move away from their own side and promote on the 8th rank (the centre) by default.</li>',
+      '<li>Points for captures: pawn 1, knight 3, bishop 5, rook 5, queen 9 (a promoted queen is worth 1). Checkmating a player: +20. A player who is stalemated gets +20 and leaves the game.</li>',
+      '<li>A player who is checkmated, stalemated, resigns or runs out of time is out. Their pieces turn grey, stay on the board as obstacles and can be captured for 0 points.</li>',
+      '<li>Kings are never captured. When one player is left, the highest score wins (or, under <i>Last king standing</i>, the survivor wins).</li></ul>',
+      '<h4>Alliance (2 v 2)</h4>',
+      '<ul><li>Partners sit opposite: <b>Red + Yellow</b> vs <b>Blue + Green</b>.</li>',
+      '<li>You cannot capture your partner\'s pieces, and their pieces block yours.</li>',
+      '<li>Checkmate either opponent to win for your team. Stalemate is a draw.</li></ul>',
+      '<h4>Shortcuts</h4>',
+      '<p><b>U</b> undo · <b>F</b> rotate board · <b>M</b> sound · <b>←/→</b> step through moves · <b>Esc</b> close</p>',
+      '<h4>Credits</h4>',
+      '<p class="muted" style="font-size:13px">Classic rules: <a style="color:var(--gold-hi)" href="https://github.com/jhlywa/chess.js">chess.js</a> (BSD-2-Clause). Piece shapes: Colin M.L. Burnett\'s chess set (GPLv2+), recoloured. Four-player engine, computer players, design and sounds: Aurum Chess.</p>'
+    ].join(''));
+  }
+
+  function goHome() {
+    cancelBot();
+    hidePass();
+    persist();
+    show('home');
+  }
+
+  /* ================================================================== */
+  /*  Wiring                                                             */
+  /* ================================================================== */
+  function init() {
+    applySettings();
+    app.board = new Board($('#board'), { onPress: onPress, onDrop: onDrop });
+
+    $$('.mode-card').forEach(function (b) {
+      b.addEventListener('click', function () { Sound.unlock(); Sound.play('click'); openSetup(b.dataset.mode); });
+    });
+    $('#resumeBtn').addEventListener('click', function () { Sound.unlock(); resume(); });
+    $$('[data-open]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        ({ settings: openSettings, players: openPlayers, archive: openArchive, rules: openRules })[b.dataset.open]();
+      });
+    });
+    $$('[data-back]').forEach(function (b) { b.addEventListener('click', function () { show('home'); }); });
+    $('#ctMin').addEventListener('change', function () { app.setupDraft.customMin = +this.value; });
+    $('#ctInc').addEventListener('change', function () { app.setupDraft.customInc = +this.value; });
+    $('#shuffleSeats').addEventListener('click', function () {
+      var p = app.setupDraft.players, cols = p.map(function (x) { return x.color; });
+      for (var i = p.length - 1; i > 0; i--) { var j = Math.floor(Math.random() * (i + 1)); var t = p[i]; p[i] = p[j]; p[j] = t; }
+      p.forEach(function (x, i) { x.color = cols[i]; });
+      Sound.play('click');
+      renderSetup();
+    });
+    $('#allHumans').addEventListener('click', function () {
+      app.setupDraft.players.forEach(function (p, i) {
+        p.ctrl = 'human';
+        if (/Bot /.test(p.name)) p.name = MODES[app.setupDraft.mode].seats[i];
+      });
+      renderSetup();
+    });
+    $('#startBtn').addEventListener('click', function () {
+      var s = app.setupDraft;
+      s.customMin = +$('#ctMin').value || 10; s.customInc = +$('#ctInc').value || 0;
+      s.players.forEach(function (p, i) { p.name = (p.name || '').trim() || MODES[s.mode].seats[i]; });
+      Store.saveSetup(s.mode, s);
+      s.players.forEach(function (p) { if (p.ctrl === 'human') Store.addProfile(p.name); });
+      Sound.unlock();
+      newGame(JSON.parse(JSON.stringify(s)));
+    });
+
+    $('#gHome').addEventListener('click', goHome);
+    $('#gUndo').addEventListener('click', undo);
+    $('#gRotate').addEventListener('click', function () {
+      var step = isFour() ? 1 : 2;
+      app.manualRot = (app.board.r + step) % 4;
+      setupBoard(app.manualRot);
+      if (S.autoRotate) toast('Rotation is automatic — it follows the turn', 1300);
+      renderAll();
+    });
+    $('#gSound').addEventListener('click', function () { S.sound = !S.sound; saveSettings(); if (S.sound) Sound.play('click'); });
+    $('#gSettings').addEventListener('click', openSettings);
+    $('#gHint').addEventListener('click', hint);
+    $('#gDraw').addEventListener('click', offerDraw);
+    $('#gResign').addEventListener('click', resign);
+    $('#gExport').addEventListener('click', exportGame);
+    $('#rvFirst').addEventListener('click', function () { enterReview(0); });
+    $('#rvPrev').addEventListener('click', function () { stepReview(-1); });
+    $('#rvNext').addEventListener('click', function () { stepReview(1); });
+    $('#rvLast').addEventListener('click', function () { if (gameOver()) enterReview(app.game.plyCount()); else exitReview(); });
+    $('#passGo').addEventListener('click', function () { hidePass(); Sound.play('click'); });
+
+    $$('[data-close]').forEach(function (b) { b.addEventListener('click', closeModal); });
+    $('#modal').addEventListener('click', function (e) { if (e.target === this) closeModal(); });
+    $('#promo').addEventListener('click', function (e) { if (e.target === this) { this.classList.add('hidden'); renderBoard(); } });
+
+    document.addEventListener('keydown', function (e) {
+      if (/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return;
+      if (e.key === 'Escape') {
+        if (!$('#modal').classList.contains('hidden')) closeModal();
+        else if (!$('#promo').classList.contains('hidden')) { $('#promo').classList.add('hidden'); renderBoard(); }
+        return;
+      }
+      if (app.screen !== 'game' || isOverlayOpen()) return;
+      var k = e.key.toLowerCase();
+      if (k === 'u' || ((e.ctrlKey || e.metaKey) && k === 'z')) { e.preventDefault(); undo(); }
+      else if (k === 'f') $('#gRotate').click();
+      else if (k === 'm') $('#gSound').click();
+      else if (e.key === 'ArrowLeft') stepReview(-1);
+      else if (e.key === 'ArrowRight') stepReview(1);
+    });
+    document.addEventListener('visibilitychange', function () { app.lastTick = performance.now(); if (document.hidden) persist(); });
+    window.addEventListener('pagehide', persist);
+
+    refreshHome();
+
+    if ('serviceWorker' in navigator && /^https?:/.test(location.protocol)) {
+      navigator.serviceWorker.register('sw.js').catch(function () { /* offline cache optional */ });
+    }
+  }
+
+  init();
+  window.AurumApp = app; // handy for debugging
+})();

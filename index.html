@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <meta name="theme-color" content="#1a120b">
+  <meta name="description" content="Aurum Chess: 1v1, four-player and 2v2 team chess for one shared device. Offline, private, no accounts.">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>Aurum Chess</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body class="theme-walnut">
+  <div class="bg-glow" aria-hidden="true"></div>
+
+  <!-- ============ HOME ============ -->
+  <main id="home" class="screen active">
+    <header class="hero">
+      <div class="crest" aria-hidden="true">
+        <svg viewBox="0 0 64 64"><defs><linearGradient id="cg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f6dc9a"/><stop offset=".55" stop-color="#d4a24c"/><stop offset="1" stop-color="#8a5a22"/></linearGradient></defs><path fill="url(#cg)" d="M32 4l4 6h-3v4h-2v-4h-3zM14 22l7 7 6-13 5 11 5-11 6 13 7-7-4 22H18zM17 47h30l2 6H15z"/><circle cx="14" cy="21" r="3" fill="url(#cg)"/><circle cx="50" cy="21" r="3" fill="url(#cg)"/><circle cx="32" cy="14" r="2.6" fill="url(#cg)"/></svg>
+      </div>
+      <h1>Aurum <span>Chess</span></h1>
+      <p class="tag">One device. Up to four players. Fully offline.</p>
+    </header>
+
+    <section class="modes">
+      <button class="mode-card" data-mode="classic">
+        <div class="mode-art classic-art" aria-hidden="true"></div>
+        <div class="mode-text">
+          <h2>Classic</h2>
+          <p>1 v 1 · pass-and-play or vs computer</p>
+        </div>
+      </button>
+      <button class="mode-card" data-mode="ffa">
+        <div class="mode-art ffa-art" aria-hidden="true"></div>
+        <div class="mode-text">
+          <h2>Four Kingdoms</h2>
+          <p>4-player free-for-all · points &amp; survival</p>
+        </div>
+      </button>
+      <button class="mode-card" data-mode="teams">
+        <div class="mode-art teams-art" aria-hidden="true"></div>
+        <div class="mode-text">
+          <h2>Alliance</h2>
+          <p>2 v 2 teams · partners sit opposite</p>
+        </div>
+      </button>
+    </section>
+
+    <button id="resumeBtn" class="resume hidden">
+      <span class="resume-dot"></span>
+      <span><strong>Continue game</strong><small id="resumeInfo"></small></span>
+      <span class="chev">›</span>
+    </button>
+
+    <nav class="home-links">
+      <button data-open="players"><i class="ic ic-users"></i>Players</button>
+      <button data-open="archive"><i class="ic ic-scroll"></i>History</button>
+      <button data-open="settings"><i class="ic ic-gear"></i>Settings</button>
+      <button data-open="rules"><i class="ic ic-book"></i>How to play</button>
+    </nav>
+    <p class="foot">No accounts · no internet · everything stays on this device</p>
+  </main>
+
+  <!-- ============ SETUP ============ -->
+  <main id="setup" class="screen">
+    <header class="bar">
+      <button class="icon-btn" data-back aria-label="Back"><i class="ic ic-back"></i></button>
+      <h2 id="setupTitle">New game</h2>
+      <span></span>
+    </header>
+    <div class="setup-body">
+      <section class="panel">
+        <h3>Players</h3>
+        <div id="seatList" class="seat-list"></div>
+        <div class="row-actions">
+          <button class="chip" id="shuffleSeats">Shuffle seats</button>
+          <button class="chip" id="allHumans">All humans</button>
+        </div>
+        <datalist id="profileNames"></datalist>
+      </section>
+      <section class="panel">
+        <h3>Clock</h3>
+        <div id="timeChips" class="chips"></div>
+        <div id="customTime" class="custom-time hidden">
+          <label>Minutes <input type="number" id="ctMin" min="1" max="180" value="10"></label>
+          <label>Increment (s) <input type="number" id="ctInc" min="0" max="60" value="5"></label>
+        </div>
+      </section>
+      <section class="panel" id="variantPanel">
+        <h3>Rules</h3>
+        <div id="variantOpts"></div>
+      </section>
+      <button id="startBtn" class="primary big">Start game</button>
+    </div>
+  </main>
+
+  <!-- ============ GAME ============ -->
+  <main id="game" class="screen">
+    <header class="bar game-bar">
+      <button class="icon-btn" id="gHome" aria-label="Menu"><i class="ic ic-back"></i></button>
+      <div class="status">
+        <span id="turnDot" class="dot"></span>
+        <span id="statusText">—</span>
+      </div>
+      <div class="bar-actions">
+        <button class="icon-btn" id="gUndo" title="Undo (U)" aria-label="Undo"><i class="ic ic-undo"></i></button>
+        <button class="icon-btn" id="gRotate" title="Rotate board (F)" aria-label="Rotate board"><i class="ic ic-rotate"></i></button>
+        <button class="icon-btn" id="gSound" title="Sound (M)" aria-label="Sound"><i class="ic ic-sound"></i></button>
+        <button class="icon-btn" id="gSettings" title="Settings" aria-label="Settings"><i class="ic ic-gear"></i></button>
+      </div>
+    </header>
+    <div class="game-body">
+      <div class="board-zone">
+        <div class="board-frame" id="boardFrame">
+          <div id="seatTags" class="seat-tags"></div>
+          <div id="board" class="board" role="grid" aria-label="Chess board"></div>
+          <div id="toast" class="toast"></div>
+        </div>
+      </div>
+      <aside class="side">
+        <div id="scoreboard" class="scoreboard"></div>
+        <div class="moves-head">
+          <h3>Moves</h3>
+          <div class="review-nav">
+            <button class="icon-btn sm" id="rvFirst" aria-label="First">«</button>
+            <button class="icon-btn sm" id="rvPrev" aria-label="Previous">‹</button>
+            <button class="icon-btn sm" id="rvNext" aria-label="Next">›</button>
+            <button class="icon-btn sm" id="rvLast" aria-label="Latest">»</button>
+          </div>
+        </div>
+        <ol id="moveList" class="move-list"></ol>
+        <div class="side-actions">
+          <button class="chip" id="gHint"><i class="ic ic-bulb"></i>Hint</button>
+          <button class="chip" id="gDraw"><i class="ic ic-hand"></i>Draw</button>
+          <button class="chip danger" id="gResign"><i class="ic ic-flag"></i>Resign</button>
+          <button class="chip" id="gExport"><i class="ic ic-copy"></i>Export</button>
+        </div>
+      </aside>
+    </div>
+  </main>
+
+  <!-- ============ OVERLAYS ============ -->
+  <div id="pass" class="overlay pass hidden" role="dialog" aria-modal="true">
+    <div class="pass-card">
+      <div class="pass-ring"><span id="passDot"></span></div>
+      <p class="pass-label">Pass the device to</p>
+      <h2 id="passName">Player</h2>
+      <p id="passSub" class="muted"></p>
+      <button id="passGo" class="primary big">I'm ready</button>
+    </div>
+  </div>
+
+  <div id="promo" class="overlay hidden" role="dialog" aria-modal="true">
+    <div class="sheet promo-sheet">
+      <h3>Promote to</h3>
+      <div id="promoChoices" class="promo-choices"></div>
+    </div>
+  </div>
+
+  <div id="modal" class="overlay hidden" role="dialog" aria-modal="true">
+    <div class="sheet">
+      <header class="sheet-head">
+        <h3 id="modalTitle"></h3>
+        <button class="icon-btn" data-close aria-label="Close"><i class="ic ic-close"></i></button>
+      </header>
+      <div id="modalBody" class="sheet-body"></div>
+    </div>
+  </div>
+
+  <canvas id="confetti" aria-hidden="true"></canvas>
+
+  <script src="js/vendor/chess.js"></script>
+  <script src="js/four.js"></script>
+  <script src="js/classic.js"></script>
+  <script src="js/pieces.js"></script>
+  <script src="js/sound.js"></script>
+  <script src="js/store.js"></script>
+  <script src="js/board.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

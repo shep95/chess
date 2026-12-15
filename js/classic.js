@@ -1,0 +1,340 @@
+/*
+ * Aurum Chess — classic 1v1 adapter around chess.js (BSD-2-Clause),
+ * plus a small alpha-beta engine for the offline computer opponent.
+ * Coordinates: x = file 0..7 (a..h), y = rank 0..7 (1..8).
+ * Seats: 0 = White, 1 = Black.
+ */
+(function (root) {
+  'use strict';
+
+  var ChessJS = root.ChessJS || (typeof require !== 'undefined' ? require('./vendor/chess.js') : null);
+  var FILES = 'abcdefgh';
+  var START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+
+  // Odds games: material removed from White (the stronger player gives odds).
+  var ODDS = {
+    none: START,
+    pawn: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPP1PP/RNBQKBNR w KQkq - 0 1',   // f-pawn
+    knight: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/R1BQKBNR w KQkq - 0 1', // b1 knight
+    rook: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/1NBQKBNR w Kkq - 0 1',    // a1 rook
+    queen: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNB1KBNR w KQkq - 0 1'
+  };
+
+  function sq(x, y) { return FILES[x] + (y + 1); }
+  function xy(s) { return [s.charCodeAt(0) - 97, parseInt(s.slice(1), 10) - 1]; }
+
+  function ClassicGame(opts) {
+    opts = opts || {};
+    this.size = 8;
+    this.seatCount = 2;
+    this.odds = opts.odds && ODDS[opts.odds] ? opts.odds : 'none';
+    this.startFen = opts.startFen || ODDS[this.odds];
+    this.chess = new ChessJS.Chess(this.startFen);
+    this.forced = null; // result set by resign / timeout / agreement
+    this.history = [];  // {seat, san, captured, check}
+    this.fens = [this.chess.fen()];
+  }
+  ClassicGame.ODDS = Object.keys(ODDS);
+  ClassicGame.SEAT_NAMES = ['White', 'Black'];
+  ClassicGame.sq = sq;
+
+  var P = ClassicGame.prototype;
+
+  P.isValid = function (x, y) { return x >= 0 && y >= 0 && x < 8 && y < 8; };
+  P.pieceAt = function (x, y) {
+    var p = this.chess.get(sq(x, y));
+    return p ? { t: p.type, o: p.color === 'w' ? 0 : 1, dead: false } : null;
+  };
+  P.turn = function () { return this.chess.turn() === 'w' ? 0 : 1; };
+  P.isEnemy = function (a, b) { return a !== b; };
+
+  P.legalMovesFrom = function (x, y) {
+    if (this.isOver()) return [];
+    var seen = {};
+    return this.chess.moves({ square: sq(x, y), verbose: true }).filter(function (m) {
+      if (seen[m.to]) return false;
+      seen[m.to] = true; return true;
+    }).map(function (m) {
+      return { to: xy(m.to), promo: !!m.promotion, capture: !!m.captured, castle: /[kq]/.test(m.flags) };
+    });
+  };
+
+  P.move = function (from, to, promo) {
+    if (this.isOver()) return null;
+    var seat = this.turn();
+    var m;
+    try {
+      m = this.chess.move({ from: sq(from[0], from[1]), to: sq(to[0], to[1]), promotion: promo || 'q' });
+    } catch (e) { return null; }
+    if (!m) return null;
+    var rec = {
+      seat: seat, san: m.san,
+      captured: m.captured ? { t: m.captured, o: 1 - seat, dead: false } : null,
+      check: /[+#]/.test(m.san), events: [], from: xy(m.from), to: xy(m.to)
+    };
+    if (this.chess.isCheckmate()) rec.events.push({ type: 'mate', seat: 1 - seat });
+    this.history.push(rec);
+    this.fens.push(this.chess.fen());
+    return rec;
+  };
+
+  P.lastMove = function () {
+    var h = this.history[this.history.length - 1];
+    return h && h.from ? { from: h.from, to: h.to } : null;
+  };
+
+  P.kingInCheck = function () {
+    if (!this.chess.inCheck()) return [];
+    var color = this.chess.turn();
+    var sqs = this.chess.findPiece({ type: 'k', color: color });
+    return sqs.map(xy);
+  };
+
+  P.isOver = function () { return !!this.forced || this.chess.isGameOver(); };
+
+  P.result = function () {
+    if (this.forced) return this.forced;
+    var c = this.chess;
+    if (c.isCheckmate()) return { winners: [this.turn() === 0 ? 1 : 0], reason: 'checkmate' };
+    if (c.isStalemate()) return { winners: [], draw: true, reason: 'stalemate' };
+    if (c.isThreefoldRepetition()) return { winners: [], draw: true, reason: 'threefold repetition' };
+    if (c.isInsufficientMaterial()) return { winners: [], draw: true, reason: 'insufficient material' };
+    if (c.isDrawByFiftyMoves()) return { winners: [], draw: true, reason: '50-move rule' };
+    return null;
+  };
+
+  // Does `seat` have mating material at all? (used for timeouts)
+  P._hasMatingMaterial = function (seat) {
+    var color = seat === 0 ? 'w' : 'b';
+    var minors = 0, other = false;
+    this.chess.board().forEach(function (row) {
+      row.forEach(function (p) {
+        if (!p || p.color !== color || p.type === 'k') return;
+        if (p.type === 'n' || p.type === 'b') minors++; else other = true;
+      });
+    });
+    return other || minors >= 2;
+  };
+
+  P.forfeit = function (seat, reason) {
+    if (this.isOver()) return null;
+    var other = 1 - seat;
+    if (reason === 'timeout' && !this._hasMatingMaterial(other)) {
+      this.forced = { winners: [], draw: true, reason: 'timeout vs insufficient material' };
+    } else {
+      this.forced = { winners: [other], reason: reason };
+    }
+    var rec = { seat: seat, san: reason === 'timeout' ? '(time)' : '(resigns)', events: [], meta: true };
+    this.history.push(rec);
+    this.fens.push(this.chess.fen());
+    return rec;
+  };
+
+  P.agreeDraw = function () {
+    if (this.isOver()) return;
+    this.forced = { winners: [], draw: true, reason: 'agreement' };
+    this.history.push({ seat: this.turn(), san: '(draw agreed)', events: [], meta: true });
+    this.fens.push(this.chess.fen());
+  };
+
+  P.undo = function () {
+    if (!this.history.length) return false;
+    var last = this.history.pop();
+    this.fens.pop();
+    if (last.meta) { this.forced = null; return true; }
+    this.chess.undo();
+    return true;
+  };
+  P.canUndo = function () { return this.history.length > 0; };
+  P.plyCount = function () { return this.history.length; };
+
+  // Lightweight board view of a past position for review mode.
+  P.viewAt = function (ply) {
+    var fen = this.fens[Math.min(ply, this.fens.length - 1)];
+    var c = new ChessJS.Chess(fen);
+    var h = ply > 0 ? this.history[ply - 1] : null;
+    return {
+      pieceAt: function (x, y) {
+        var p = c.get(sq(x, y));
+        return p ? { t: p.type, o: p.color === 'w' ? 0 : 1, dead: false } : null;
+      },
+      lastMove: h && h.from ? { from: h.from, to: h.to } : null,
+      checks: c.inCheck() ? c.findPiece({ type: 'k', color: c.turn() }).map(xy) : []
+    };
+  };
+
+  P.pgn = function (headers) {
+    var c = new ChessJS.Chess(this.startFen);
+    if (this.startFen !== START) { c.setHeader('SetUp', '1'); c.setHeader('FEN', this.startFen); }
+    for (var k in headers || {}) c.setHeader(k, headers[k]);
+    this.history.forEach(function (h) { if (!h.meta) c.move(h.san); });
+    var r = this.result();
+    c.setHeader('Result', !r ? '*' : r.draw ? '1/2-1/2' : r.winners[0] === 0 ? '1-0' : '0-1');
+    return c.pgn();
+  };
+
+  P.fen = function () { return this.chess.fen(); };
+
+  P.serialize = function () {
+    return { kind: 'classic', startFen: this.startFen, odds: this.odds, history: this.history, forced: this.forced };
+  };
+
+  ClassicGame.deserialize = function (d) {
+    var g = new ClassicGame({ startFen: d.startFen, odds: d.odds });
+    (d.history || []).forEach(function (h) {
+      if (h.meta) { g.history.push(h); g.fens.push(g.chess.fen()); return; }
+      var m = g.chess.move(h.san);
+      g.history.push(h);
+      g.fens.push(g.chess.fen());
+      if (!m) throw new Error('bad saved move ' + h.san);
+    });
+    g.forced = d.forced || null;
+    return g;
+  };
+
+  // Load a PGN typed or pasted by the user.
+  ClassicGame.fromPgn = function (text) {
+    var c = new ChessJS.Chess();
+    c.loadPgn(text);
+    var headers = c.getHeaders ? c.getHeaders() : {};
+    var g = new ClassicGame({ startFen: headers.FEN || START });
+    c.history({ verbose: true }).forEach(function (m) { g.move(xy(m.from), xy(m.to), m.promotion); });
+    return { game: g, headers: headers };
+  };
+
+  /* ------------------------------------------------------------------ */
+  /*  Engine: negamax + alpha-beta + quiescence on chess.js internals    */
+  /* ------------------------------------------------------------------ */
+
+  var VAL = { p: 100, n: 320, b: 330, r: 500, q: 900, k: 0 };
+  // Piece-square tables (White's view, a8..h1 row-major), after
+  // Tomasz Michniewski's "Simplified Evaluation Function".
+  var PST = {
+    p: [0, 0, 0, 0, 0, 0, 0, 0, 50, 50, 50, 50, 50, 50, 50, 50, 10, 10, 20, 30, 30, 20, 10, 10, 5, 5, 10, 25, 25, 10, 5, 5, 0, 0, 0, 20, 20, 0, 0, 0, 5, -5, -10, 0, 0, -10, -5, 5, 5, 10, 10, -20, -20, 10, 10, 5, 0, 0, 0, 0, 0, 0, 0, 0],
+    n: [-50, -40, -30, -30, -30, -30, -40, -50, -40, -20, 0, 0, 0, 0, -20, -40, -30, 0, 10, 15, 15, 10, 0, -30, -30, 5, 15, 20, 20, 15, 5, -30, -30, 0, 15, 20, 20, 15, 0, -30, -30, 5, 10, 15, 15, 10, 5, -30, -40, -20, 0, 5, 5, 0, -20, -40, -50, -40, -30, -30, -30, -30, -40, -50],
+    b: [-20, -10, -10, -10, -10, -10, -10, -20, -10, 0, 0, 0, 0, 0, 0, -10, -10, 0, 5, 10, 10, 5, 0, -10, -10, 5, 5, 10, 10, 5, 5, -10, -10, 0, 10, 10, 10, 10, 0, -10, -10, 10, 10, 10, 10, 10, 10, -10, -10, 5, 0, 0, 0, 0, 5, -10, -20, -10, -10, -10, -10, -10, -10, -20],
+    r: [0, 0, 0, 0, 0, 0, 0, 0, 5, 10, 10, 10, 10, 10, 10, 5, -5, 0, 0, 0, 0, 0, 0, -5, -5, 0, 0, 0, 0, 0, 0, -5, -5, 0, 0, 0, 0, 0, 0, -5, -5, 0, 0, 0, 0, 0, 0, -5, -5, 0, 0, 0, 0, 0, 0, -5, 0, 0, 0, 5, 5, 0, 0, 0],
+    q: [-20, -10, -10, -5, -5, -10, -10, -20, -10, 0, 0, 0, 0, 0, 0, -10, -10, 0, 5, 5, 5, 5, 0, -10, -5, 0, 5, 5, 5, 5, 0, -5, 0, 0, 5, 5, 5, 5, 0, -5, -10, 5, 5, 5, 5, 5, 0, -10, -10, 0, 5, 0, 0, 0, 0, -10, -20, -10, -10, -5, -5, -10, -10, -20],
+    k: [-30, -40, -40, -50, -50, -40, -40, -30, -30, -40, -40, -50, -50, -40, -40, -30, -30, -40, -40, -50, -50, -40, -40, -30, -30, -40, -40, -50, -50, -40, -40, -30, -20, -30, -30, -40, -40, -30, -30, -20, -10, -20, -20, -20, -20, -20, -20, -10, 20, 20, 0, 0, 0, 0, 20, 20, 20, 30, 10, 0, 0, 10, 30, 20],
+    ke: [-50, -40, -30, -20, -20, -30, -40, -50, -30, -20, -10, 0, 0, -10, -20, -30, -30, -10, 20, 30, 30, 20, -10, -30, -30, -10, 30, 40, 40, 30, -10, -30, -30, -10, 30, 40, 40, 30, -10, -30, -30, -10, 20, 30, 30, 20, -10, -30, -30, -30, 0, 0, 0, 0, -30, -30, -50, -30, -30, -30, -30, -30, -30, -50]
+  };
+
+  function evaluate(c) {
+    // score from side-to-move's perspective
+    var board = c._board, score = 0, nonPawn = 0, i, p;
+    for (i = 0; i < 120; i++) {
+      if (i & 0x88) { i += 7; continue; }
+      p = board[i];
+      if (p && p.type !== 'k' && p.type !== 'p') nonPawn += VAL[p.type];
+    }
+    var endgame = nonPawn <= 2600;
+    for (i = 0; i < 120; i++) {
+      if (i & 0x88) { i += 7; continue; }
+      p = board[i];
+      if (!p) continue;
+      var r = i >> 4, f = i & 7;
+      var idx = p.color === 'w' ? r * 8 + f : (7 - r) * 8 + f;
+      var table = p.type === 'k' && endgame ? PST.ke : PST[p.type];
+      var v = VAL[p.type] + table[idx];
+      score += p.color === 'w' ? v : -v;
+    }
+    return c._turn === 'w' ? score : -score;
+  }
+
+  var MATE = 100000;
+
+  function orderMoves(moves) {
+    return moves.sort(function (a, b) {
+      var sa = (a.captured ? 10 * VAL[a.captured] - VAL[a.piece] / 10 : 0) + (a.promotion ? 800 : 0);
+      var sb = (b.captured ? 10 * VAL[b.captured] - VAL[b.piece] / 10 : 0) + (b.promotion ? 800 : 0);
+      return sb - sa;
+    });
+  }
+
+  function Search(c, deadline) {
+    this.c = c; this.deadline = deadline; this.nodes = 0;
+  }
+  Search.prototype.timeUp = function () {
+    if ((++this.nodes & 1023) === 0 && Date.now() > this.deadline) throw new Error('timeout');
+  };
+  Search.prototype.quiesce = function (alpha, beta, depth) {
+    this.timeUp();
+    var stand = evaluate(this.c);
+    if (stand >= beta) return beta;
+    if (stand > alpha) alpha = stand;
+    if (depth <= 0) return alpha;
+    var moves = orderMoves(this.c._moves({ legal: true }).filter(function (m) { return m.captured || m.promotion; }));
+    for (var i = 0; i < moves.length; i++) {
+      this.c._makeMove(moves[i]);
+      var s = -this.quiesce(-beta, -alpha, depth - 1);
+      this.c._undoMove();
+      if (s >= beta) return beta;
+      if (s > alpha) alpha = s;
+    }
+    return alpha;
+  };
+  Search.prototype.negamax = function (depth, alpha, beta, ply) {
+    this.timeUp();
+    var moves = this.c._moves({ legal: true });
+    if (!moves.length) return this.c.inCheck() ? -MATE + ply : 0;
+    if (ply > 0 && (this.c.isThreefoldRepetition() || this.c._halfMoves >= 100)) return 0;
+    if (depth <= 0) return this.quiesce(alpha, beta, 4);
+    orderMoves(moves);
+    var best = -Infinity;
+    for (var i = 0; i < moves.length; i++) {
+      this.c._makeMove(moves[i]);
+      var s = -this.negamax(depth - 1, -beta, -alpha, ply + 1);
+      this.c._undoMove();
+      if (s > best) best = s;
+      if (s > alpha) alpha = s;
+      if (alpha >= beta) break;
+    }
+    return best;
+  };
+
+  // level: 1 (beginner) .. 4 (strong-ish). Returns {from, to, promo}.
+  ClassicGame.prototype.bestMove = function (level, timeMs) {
+    level = level || 2;
+    var c = new ChessJS.Chess(this.startFen);
+    this.history.forEach(function (h) { if (!h.meta) c.move(h.san); });
+    var rootMoves = c._moves({ legal: true });
+    if (!rootMoves.length) return null;
+    var maxDepth = [0, 1, 2, 3, 5][level] || 2;
+    var noise = [0, 120, 35, 8, 0][level] || 0;
+    var deadline = Date.now() + (timeMs || [0, 300, 700, 1500, 2500][level] || 1000);
+    var search = new Search(c, deadline);
+    var scored = rootMoves.map(function (m) { return { m: m, s: 0 }; });
+    for (var depth = 1; depth <= maxDepth; depth++) {
+      try {
+        var alpha = -Infinity;
+        var results = [];
+        for (var i = 0; i < scored.length; i++) {
+          c._makeMove(scored[i].m);
+          var s = -search.negamax(depth - 1, -Infinity, noise ? Infinity : -alpha, 1);
+          c._undoMove();
+          results.push({ m: scored[i].m, s: s });
+          if (s > alpha) alpha = s;
+        }
+        results.sort(function (a, b) { return b.s - a.s; });
+        scored = results;
+        if (scored[0].s > MATE - 100) break;
+      } catch (e) {
+        if (e.message !== 'timeout') throw e;
+        break;
+      }
+    }
+    var pick = scored[0];
+    if (noise) {
+      var top = scored[0].s;
+      var pool = scored.filter(function (r) { return r.s >= top - noise; });
+      pick = pool[Math.floor(Math.random() * pool.length)];
+    }
+    var mv = pick.m;
+    var from = mv.from, to = mv.to;
+    var alg = function (i) { return FILES[i & 7] + (8 - (i >> 4)); };
+    return { from: xy(alg(from)), to: xy(alg(to)), promo: mv.promotion || null };
+  };
+
+  root.ClassicGame = ClassicGame;
+  if (typeof module !== 'undefined' && module.exports) module.exports = ClassicGame;
+})(typeof window !== 'undefined' ? window : globalThis);

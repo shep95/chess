@@ -1,0 +1,11 @@
+{
+  "name": "aurum-chess",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Offline pass-and-play chess: 1v1, four-player free-for-all and 2v2 teams.",
+  "scripts": {
+    "start": "python3 -m http.server 8080",
+    "test": "node tests/four.test.js && node tests/classic.test.js"
+  },
+  "license": "GPL-2.0-or-later"
+}
