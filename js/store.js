@@ -7,6 +7,7 @@
   var KEY_ARCHIVE = 'aurum.archive.v1';
   var KEY_SETUP = 'aurum.setup.v1';
   var KEY_H2H = 'aurum.rivalries.v1';
+  var KEY_TOURNEY = 'aurum.tourney.v1';
 
   var DEFAULTS = {
     boardTheme: 'walnut',
@@ -53,36 +54,48 @@
 
   /* ---------- input hygiene: everything read back from storage or a file is untrusted ---------- */
   var HEX = /^#[0-9a-fA-F]{6}$/;
-  var MODES = { classic: 2, ffa: 4, teams: 4 };
+  var MODES = { classic: 2, ffa: 4, teams: 4, relay: 2, handbrain: 2 };
+  var VARIANTS = { standard: 1, chess960: 1, threecheck: 1, koth: 1, dice: 1, armageddon: 1, duck: 1 };
   var CTRLS = { human: 1, bot1: 1, bot2: 1, bot3: 1, bot4: 1 };
   var TIMES = { none: 1, '1+0': 1, '3+2': 1, '5+0': 1, '10+0': 1, '15+10': 1, '30+0': 1, custom: 1 };
   var ODDS = { none: 1, pawn: 1, knight: 1, rook: 1, queen: 1 };
+  function has(o, k) { return typeof k === 'string' && Object.prototype.hasOwnProperty.call(o, k); }
   function cleanName(s) {
     return String(s == null ? '' : s).replace(/[\u0000-\u001f\u007f<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, 24);
   }
   function clampInt(v, lo, hi, d) { v = parseInt(v, 10); return isFinite(v) ? Math.max(lo, Math.min(hi, v)) : d; }
   function sanitizeSetup(s) {
     if (!isObj(s)) return null;
-    var mode = MODES[s.mode] ? s.mode : 'classic', n = MODES[mode];
+    var mode = has(MODES, s.mode) ? s.mode : 'classic', n = MODES[mode];
     var players = (Array.isArray(s.players) ? s.players : []).slice(0, n).map(function (p) {
       p = isObj(p) ? p : {};
-      return { name: cleanName(p.name), ctrl: CTRLS[p.ctrl] ? p.ctrl : 'human',
+      return { name: cleanName(p.name), ctrl: has(CTRLS, p.ctrl) ? p.ctrl : 'human',
         color: HEX.test(p.color) ? p.color : '#8c8579', coach: p.coach === true };
     });
     while (players.length < n) players.push({ name: '', ctrl: 'human', color: '#8c8579', coach: false });
     return {
       mode: mode, players: players,
-      time: TIMES[s.time] ? s.time : 'none',
+      time: has(TIMES, s.time) ? s.time : 'none',
       customMin: clampInt(s.customMin, 1, 180, 10), customInc: clampInt(s.customInc, 0, 60, 5),
-      odds: ODDS[s.odds] ? s.odds : 'none',
+      odds: has(ODDS, s.odds) ? s.odds : 'none',
       promoRank: s.promoRank == 11 ? 11 : 8,
       winCondition: s.winCondition === 'survival' ? 'survival' : 'points',
-      fog: s.fog === true, whispers: s.whispers !== false
+      tourney: typeof s.tourney === 'string' ? s.tourney.replace(/[^a-z0-9]/gi, '').slice(0, 16) || null : null,
+      tmatch: typeof s.tmatch === 'string' && /^m\d{1,3}$/.test(s.tmatch) ? s.tmatch : null,
+      fog: s.fog === true && !(mode === 'classic' && s.variant === 'duck'), whispers: s.whispers !== false,
+      variant: mode === 'classic' && has(VARIANTS, s.variant) ? s.variant : 'standard',
+      hbSwap: s.hbSwap !== false,
+      roster: mode === 'relay' || mode === 'handbrain' ? [0, 1].map(function (i) {
+        var r = Array.isArray(s.roster) && Array.isArray(s.roster[i]) ? s.roster[i] : [];
+        r = r.slice(0, mode === 'handbrain' ? 2 : 4).map(cleanName).filter(Boolean);
+        while (r.length < (mode === 'handbrain' ? 2 : 1)) r.push((i ? 'Black ' : 'White ') + (r.length + 1));
+        return r;
+      }) : null
     };
   }
   function sanitizeClocks(c, setup) {
     if (!Array.isArray(c)) return null;
-    var n = setup && MODES[setup.mode] ? MODES[setup.mode] : c.length;
+    var n = setup && has(MODES, setup.mode) ? MODES[setup.mode] : c.length;
     if (c.length !== n) return null;
     return c.map(function (v) { v = +v; return isFinite(v) ? Math.max(0, Math.min(v, 6 * 3600000)) : 0; });
   }
@@ -103,7 +116,7 @@
       var name = cleanName(p.name); if (!name) return;
       var modes = {};
       Object.keys(isObj(p.modes) ? p.modes : {}).forEach(function (m) {
-        if (!MODES[m] || !isObj(p.modes[m])) return;
+        if (!(has(MODES, m) || m === 'bughouse') || !isObj(p.modes[m])) return;
         var x = p.modes[m], y = {};
         ['played', 'won', 'lost', 'drawn', 'points', 'streak', 'best'].forEach(function (f) { y[f] = clampInt(x[f], 0, 1e7, 0); });
         modes[m] = y;
@@ -127,7 +140,7 @@
       var setup = sanitizeSetup(e.setup);
       return {
         mode: setup ? setup.mode : 'classic', date: +e.date || 0,
-        players: (Array.isArray(e.players) ? e.players : []).slice(0, 4).map(function (p) { p = isObj(p) ? p : {}; return { name: cleanName(p.name), ctrl: CTRLS[p.ctrl] ? p.ctrl : 'human', color: HEX.test(p.color) ? p.color : '#8c8579' }; }),
+        players: (Array.isArray(e.players) ? e.players : []).slice(0, 4).map(function (p) { p = isObj(p) ? p : {}; return { name: cleanName(p.name), ctrl: has(CTRLS, p.ctrl) ? p.ctrl : 'human', color: HEX.test(p.color) ? p.color : '#8c8579' }; }),
         score: Array.isArray(e.score) ? e.score.slice(0, 4).map(function (n) { return clampInt(n, -1e6, 1e6, 0); }) : null,
         result: String(e.result || '').slice(0, 120), plies: clampInt(e.plies, 0, 10000, 0),
         setup: setup, save: isObj(e.save) ? onlyObj(e.save) : null,
@@ -160,7 +173,7 @@
     sanitizeClocks: sanitizeClocks,
     sanitizeWhispers: sanitizeWhispers,
     eraseAll: function () {
-      [KEY_SETTINGS, KEY_STATS, KEY_SAVE, KEY_ARCHIVE, KEY_SETUP, KEY_H2H].forEach(function (k) { try { localStorage.removeItem(k); } catch (e) {} });
+      [KEY_SETTINGS, KEY_STATS, KEY_SAVE, KEY_ARCHIVE, KEY_SETUP, KEY_H2H, KEY_TOURNEY].forEach(function (k) { try { localStorage.removeItem(k); } catch (e) {} });
     },
     settings: function () { return sanitizeSettings(read(KEY_SETTINGS, {})); },
     saveSettings: function (s) { write(KEY_SETTINGS, s); },
@@ -243,6 +256,11 @@
       var lead = r.aw > r.bw;
       return (lead ? r.a : r.b) + ' leads ' + (lead ? r.b : r.a) + ' ' + Math.max(r.aw, r.bw) + '–' + Math.min(r.aw, r.bw) + draws;
     },
+
+    // Tournament Night (one at a time).
+    loadTourney: function () { return root.Tourney ? root.Tourney.sanitize(read(KEY_TOURNEY, null)) : null; },
+    saveTourney: function (t) { write(KEY_TOURNEY, t); },
+    clearTourney: function () { try { localStorage.removeItem(KEY_TOURNEY); } catch (e) {} },
 
     // Auto-saved game in progress.
     saveGame: function (data) { write(KEY_SAVE, data); },

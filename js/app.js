@@ -39,8 +39,23 @@
   var MODES = {
     classic: { title: 'Classic', seats: ['White', 'Black'], homeRot: [0, 2], four: false },
     ffa: { title: 'Four Kingdoms', seats: ['Red', 'Blue', 'Yellow', 'Green'], homeRot: [0, 1, 2, 3], four: true },
-    teams: { title: 'Alliance', seats: ['Red', 'Blue', 'Yellow', 'Green'], homeRot: [0, 1, 2, 3], four: true }
+    teams: { title: 'Alliance', seats: ['Red', 'Blue', 'Yellow', 'Green'], homeRot: [0, 1, 2, 3], four: true },
+    relay: { title: 'Relay', seats: ['White', 'Black'], homeRot: [0, 2], four: false, team: true },
+    handbrain: { title: 'Hand & Brain', seats: ['White', 'Black'], homeRot: [0, 2], four: false, team: true }
   };
+  var VARIANT_LIST = [
+    ['standard', 'Standard chess'], ['chess960', 'Chess960 · shuffled back rank'], ['threecheck', 'Three-Check'],
+    ['koth', 'King of the Hill'], ['dice', 'Dice Chess'], ['armageddon', 'Armageddon · Black has draw odds'], ['duck', 'Duck Chess']
+  ];
+  var VARIANT_INFO = {
+    chess960: 'Chess960 — the back rank is shuffled. Castle by moving your king onto its rook (or to the g/c-file).',
+    threecheck: 'Three-Check — give check three times to win, or checkmate as usual.',
+    koth: 'King of the Hill — walk your king to one of the four centre squares to win.',
+    dice: 'Dice Chess — each turn a die picks which kind of piece you must move.',
+    armageddon: 'Armageddon — White has more time, but a draw counts as a win for Black.',
+    duck: 'Duck Chess — move a piece, then move the duck. No check: capture the king to win.'
+  };
+  var PIECE_NAME = { p: 'pawn', n: 'knight', b: 'bishop', r: 'rook', q: 'queen', k: 'king' };
   var TIMES = [
     { id: 'none', label: 'No clock' }, { id: '1+0', label: '1 + 0' }, { id: '3+2', label: '3 + 2' },
     { id: '5+0', label: '5 + 0' }, { id: '10+0', label: '10 + 0' }, { id: '15+10', label: '15 + 10' },
@@ -52,7 +67,7 @@
     ['walnut', 'Walnut'], ['honey', 'Honey Gold'], ['mahogany', 'Mahogany'], ['ebony', 'Ebony & Gold'],
     ['espresso', 'Espresso'], ['sandstone', 'Sandstone'], ['contrast', 'High contrast']
   ];
-  var VALUE = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
+  var VALUE = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0, d: 0 };
   var OUT_LABEL = { checkmate: 'checkmated', stalemate: 'stalemated', resign: 'resigned', timeout: 'out of time' };
   function outLabel(r) { return OUT_LABEL[r] || r; }
 
@@ -94,7 +109,7 @@
   /* ================================================================== */
   /*  Screens                                                            */
   /* ================================================================== */
-  var SCREEN_DEPTH = { home: 0, setup: 1, game: 2 };
+  var SCREEN_DEPTH = { home: 0, setup: 1, tourney: 1, game: 2, bughouse: 2 };
   function show(name) {
     var from = app.screen;
     var dir = from && SCREEN_DEPTH[name] < SCREEN_DEPTH[from] ? 'back' : 'forward';
@@ -110,9 +125,10 @@
     var saved = Store.loadGame();
     var btn = $('#resumeBtn');
     if (saved && saved.setup && !saved.finished) {
-      var m = MODES[saved.setup.mode];
+      var m = MODES[saved.setup.mode] || MODES.classic;
+      var vn = saved.setup.variant && saved.setup.variant !== 'standard' && saved.setup.mode === 'classic' ? variantLabel(saved.setup.variant) + ' · ' : '';
       var names = saved.setup.players.map(function (p) { return p.name; }).join(' · ');
-      $('#resumeInfo').textContent = m.title + ' — ' + names + ' — move ' + (saved.ply || 0);
+      $('#resumeInfo').textContent = vn + m.title + ' — ' + names + ' — move ' + (saved.ply || 0);
       btn.classList.remove('hidden');
     } else btn.classList.add('hidden');
   }
@@ -129,11 +145,17 @@
         return { name: name, ctrl: 'human', color: colors[i], coach: false };
       }),
       time: 'none', customMin: 10, customInc: 5,
-      odds: 'none', promoRank: 8, winCondition: 'points', fog: false, whispers: true
+      odds: 'none', promoRank: 8, winCondition: 'points', fog: false, whispers: true,
+      variant: 'standard', hbSwap: true,
+      roster: m.team ? [[m.seats[0] + ' 1', m.seats[0] + ' 2'], [m.seats[1] + ' 1', m.seats[1] + ' 2']] : null
     };
   }
+  function variantLabel(v) {
+    for (var i = 0; i < VARIANT_LIST.length; i++) if (VARIANT_LIST[i][0] === v) return VARIANT_LIST[i][1].split(' · ')[0];
+    return 'Standard';
+  }
 
-  function openSetup(mode) {
+  function openSetup(mode, variant) {
     var last = Store.lastSetup(mode);
     var s = defaultSetup(mode);
     if (last) {
@@ -141,7 +163,9 @@
       for (var k in last) s[k] = last[k];
       // keep colours in sync with the settings defaults unless customised here
       s.players = s.players.slice(0, MODES[mode].seats.length);
+      if (MODES[mode].team && !s.roster) s.roster = defaultSetup(mode).roster;
     }
+    if (variant) s.variant = variant;
     app.setupDraft = s;
     $('#setupTitle').textContent = MODES[mode].title;
     renderSetup();
@@ -149,7 +173,7 @@
   }
 
   function ctrlOptions(mode) {
-    return [['human', 'Human']].concat(mode === 'classic' ? CLASSIC_BOTS : FOUR_BOTS);
+    return [['human', 'Human']].concat(!MODES[mode].four ? CLASSIC_BOTS : FOUR_BOTS);
   }
 
   function renderSetup() {
@@ -163,9 +187,10 @@
       var row = h('div', { class: 'seat' });
       var badgeText = mode === 'teams' ? (i % 2 === 0 ? 'Team Sun' : 'Team Moon') + ' · ' + m.seats[i] + ' side'
         : mode === 'ffa' ? m.seats[i] + ' · ' + ['bottom', 'left', 'top', 'right'][i]
+        : m.team ? (i === 0 ? 'Team White · moves first' : 'Team Black')
         : (i === 0 ? 'White · moves first' : 'Black');
       var badge = h('div', { class: 'team-badge' }, '<span>' + badgeText + '</span>');
-      if (p.ctrl === 'human') {
+      if (p.ctrl === 'human' && !m.team) {
         var cc = h('button', { class: 'coach-chip' + (p.coach ? ' on' : ''), title: 'Coach warns before blunders and offers a free take-back' }, (p.coach ? '✓ ' : '') + 'Coach');
         cc.addEventListener('click', function () { p.coach = !p.coach; Sound.play('click'); renderSetup(); });
         badge.appendChild(cc);
@@ -196,6 +221,7 @@
         renderSetup();
       });
       row.appendChild(sw); row.appendChild(name); row.appendChild(sel);
+      if (m.team && p.ctrl === 'human') row.appendChild(rosterEditor(s, i));
       list.appendChild(row);
     });
     renderRivals();
@@ -237,9 +263,18 @@
       vo.appendChild(f);
     }
     if (mode === 'classic') {
-      selectField('Handicap', 'White plays without a piece (for uneven skill levels)',
-        [['none', 'None'], ['pawn', 'Pawn odds'], ['knight', 'Knight odds'], ['rook', 'Rook odds'], ['queen', 'Queen odds']],
-        s.odds, function (v) { s.odds = v; });
+      selectField('Variant', 'Same board, different rules', VARIANT_LIST, s.variant, function (v) { s.variant = v; renderSetup(); });
+      if (VARIANT_INFO[s.variant]) vo.appendChild(h('p', { class: 'muted variant-note' }, esc(VARIANT_INFO[s.variant])));
+      if (s.variant !== 'chess960' && s.variant !== 'duck') {
+        selectField('Handicap', 'White plays without a piece (for uneven skill levels)',
+          [['none', 'None'], ['pawn', 'Pawn odds'], ['knight', 'Knight odds'], ['rook', 'Rook odds'], ['queen', 'Queen odds']],
+          s.odds, function (v) { s.odds = v; });
+      }
+    } else if (m.team) {
+      vo.appendChild(h('p', { class: 'muted variant-note' }, s.mode === 'relay'
+        ? 'Teammates take turns move by move: leg 1 plays the first move, leg 2 the next, and so on. Nobody may talk tactics. The device is passed to the next member every turn.'
+        : 'The <b>Brain</b> names a piece type; the <b>Hand</b> must move a piece of that type, without discussion. The device changes hands between them.'));
+      if (s.mode === 'handbrain') toggleOpt('Swap roles every move', 'Brain and Hand trade places after each team move', 'hbSwap');
     } else {
       selectField('Pawn promotion', 'Where pawns become queens',
         [[8, '8th rank (centre)'], [11, '11th rank (deep)']], s.promoRank, function (v) { s.promoRank = parseInt(v, 10); });
@@ -252,7 +287,31 @@
           'Partners sit opposite each other: <b>Red + Yellow</b> (Team Sun) vs <b>Blue + Green</b> (Team Moon). Checkmate either enemy king to win.'));
       }
     }
+    if (mode === 'classic' && s.variant === 'duck') return;
     toggleOpt('Fog of war', 'You only see squares your own pieces can reach' + (mode === 'teams' ? ' (shared with your partner)' : '') + '. The hand-off screen turns on automatically.', 'fog');
+  }
+
+  // Team members for Relay / Hand & Brain.
+  function rosterEditor(s, seat) {
+    var hb = s.mode === 'handbrain';
+    var r = s.roster[seat];
+    var box = h('div', { class: 'roster' });
+    r.forEach(function (nm, j) {
+      var cell = h('label', { class: 'roster-cell' });
+      cell.appendChild(h('small', {}, hb ? (j === 0 ? 'Brain first' : 'Hand first') : 'Leg ' + (j + 1)));
+      var inp = h('input', { type: 'text', value: nm, maxlength: 24, list: 'profileNames', 'aria-label': 'Team member', autocomplete: 'off' });
+      inp.addEventListener('input', function () { r[j] = inp.value; });
+      inp.addEventListener('focus', function () { inp.select(); });
+      cell.appendChild(inp);
+      box.appendChild(cell);
+    });
+    if (!hb) {
+      var tools = h('div', { class: 'roster-tools' });
+      if (r.length < 4) tools.appendChild(h('button', { class: 'chip', onclick: function () { r.push(MODES[s.mode].seats[seat] + ' ' + (r.length + 1)); Sound.play('click'); renderSetup(); } }, '+ Member'));
+      if (r.length > 1) tools.appendChild(h('button', { class: 'chip', onclick: function () { r.pop(); Sound.play('click'); renderSetup(); } }, '− Member'));
+      box.appendChild(tools);
+    }
+    return box;
   }
 
   function renderRivals() {
@@ -290,6 +349,27 @@
     for (var i = 0; i < seatCount(); i++) if (isHuman(i) && alive(i)) r.push(i);
     return r;
   }
+  function isTeamMode() { return !!modeOf().team; }
+  function isDuck() { return app.game && app.game.variant === 'duck'; }
+  function variantOf() { return app.game && app.game.variant || 'standard'; }
+  function teamMoves(seat) { return app.game.history.filter(function (h) { return !h.meta && h.seat === seat; }).length; }
+  function roster(seat) {
+    var r = (app.setup.roster || [])[seat] || [];
+    r = r.filter(function (x) { return x; });
+    return r.length ? r : [seatName(seat)];
+  }
+  function relayActor(seat) { var r = roster(seat); return r[teamMoves(seat) % r.length]; }
+  function hbRoles(seat) {
+    var r = roster(seat), k = app.setup.hbSwap ? teamMoves(seat) % 2 : 0;
+    return { brain: r[k % r.length], hand: r[(k + 1) % r.length] };
+  }
+  // Who physically moves for this seat right now.
+  function actorName(seat) {
+    if (!isTeamMode() || !isHuman(seat)) return seatName(seat);
+    if (app.setup.mode === 'relay') return relayActor(seat);
+    var r = hbRoles(seat);
+    return app.hb && app.hb.seat === seat && app.hb.type ? r.hand : r.brain;
+  }
   function gameOver() { return app.game.isOver(); }
   function gameResult() { return isFour() ? app.game.state.result : app.game.result(); }
 
@@ -300,16 +380,21 @@
     app.whispers = extras.whispers || {};
     app.coachLeft = extras.coachLeft || setup.players.map(function () { return 3; });
     app.pendingCoach = null; app.threats = null; app.deliverAfterPass = null;
+    app.hb = null; app.botDuck = null;
     if (savedGame) {
-      app.game = savedGame.kind === 'four' ? FourGame.deserialize(savedGame) : ClassicGame.deserialize(savedGame);
-    } else if (setup.mode === 'classic') {
-      app.game = new ClassicGame({ odds: setup.odds });
+      app.game = savedGame.kind === 'four' ? FourGame.deserialize(savedGame) : savedGame.kind === 'duck' ? DuckGame.deserialize(savedGame) : ClassicGame.deserialize(savedGame);
+    } else if (setup.mode === 'classic' && setup.variant === 'duck') {
+      app.game = new DuckGame();
+    } else if (!MODES[setup.mode].four) {
+      app.game = new ClassicGame({ odds: setup.mode === 'classic' ? setup.odds : 'none', variant: setup.mode === 'classic' ? setup.variant : 'standard' });
     } else {
       app.game = new FourGame({ mode: setup.mode, promoRank: setup.promoRank, winCondition: setup.winCondition });
     }
     var t = timeSpec(setup);
     app.inc = t ? t.inc * 1000 : 0;
     app.clocks = savedClocks || (t ? setup.players.map(function () { return t.min * 60000; }) : null);
+    // Armageddon: Black gets less time (about four fifths) in exchange for draw odds.
+    if (!savedClocks && app.clocks && app.game.variant === 'armageddon') app.clocks[1] = Math.max(30000, Math.round(app.clocks[0] * 0.8 / 1000) * 1000);
     app.selected = null; app.targets = []; app.hint = null; app.review = null;
     app.finished = gameOver();
     app.manualRot = null;
@@ -368,8 +453,10 @@
     if (gameOver()) return;
     var turn = app.game.turn();
     if (S.autoRotate) maybeRotate();
+    if (variantOf() === 'dice' && !app.game.die) rollDice();
     renderAll();
     if (!isHuman(turn)) { scheduleBot(); return; }
+    if (isTeamMode()) { teamTurnStart(turn); return; }
     var humans = humanSeats();
     var wantPass = (S.passScreen || app.setup.fog) && humans.length >= 2;
     if (wantPass && (!initial ? app.lastMover !== null && app.lastMover !== turn : app.setup.fog)) {
@@ -379,6 +466,84 @@
       if (!initial && humans.length >= 2) Sound.play('turn');
       if (app.whispers[turn]) setTimeout(function () { deliverWhisper(turn); }, 250);
     }
+  }
+
+  /* ---------------- Dice Chess ---------------- */
+  function rollDice() {
+    var seq = app.game.rollDie();
+    persist();
+    var chip = $('#dieChip');
+    if (!chip) return;
+    var seat = app.game.turn(), faces = seq.length ? seq : [app.game.die];
+    chip.classList.remove('hidden', 'rolling');
+    void chip.offsetWidth;
+    if (!Motion.calm() && faces.length) chip.classList.add('rolling');
+    var i = 0;
+    clearInterval(app.dieTimer);
+    function face(t) {
+      chip.innerHTML = '<img alt="" src="' + Pieces.url(t, seatColor(seat), S.pieceStyle) + '"><span>' + PIECE_NAME[t] + '</span>';
+    }
+    var spin = ['p', 'n', 'b', 'r', 'q', 'k'];
+    if (Motion.calm()) { face(app.game.die); return; }
+    app.dieTimer = setInterval(function () {
+      i++;
+      if (i >= 7) { clearInterval(app.dieTimer); face(app.game.die || faces[faces.length - 1]); chip.classList.remove('rolling'); Sound.play('click'); return; }
+      face(spin[(i * 7 + seat) % 6]);
+    }, 70);
+    if (faces.length > 1) setTimeout(function () { toast('Rerolled: no ' + faces.slice(0, -1).map(function (t) { return PIECE_NAME[t]; }).join(', ') + ' could move', 1500); }, 520);
+  }
+  function renderDie() {
+    var chip = $('#dieChip');
+    if (!chip) return;
+    var on = variantOf() === 'dice' && !gameOver() && app.review === null && app.game.die;
+    chip.classList.toggle('hidden', !on);
+    if (on && !app.dieTimer) chip.innerHTML = '<img alt="" src="' + Pieces.url(app.game.die, seatColor(app.game.turn()), S.pieceStyle) + '"><span>' + PIECE_NAME[app.game.die] + '</span>';
+  }
+
+  /* ---------------- Relay / Hand & Brain ---------------- */
+  function teamTurnStart(turn) {
+    app.hb = null;
+    if (app.setup.mode === 'relay') {
+      var r = roster(turn);
+      showPass(turn, relayActor(turn), 'Team ' + seatName(turn) + ' · leg ' + (teamMoves(turn) % r.length + 1) + ' of ' + r.length);
+      return;
+    }
+    app.hb = { seat: turn, type: null };
+    var roles = hbRoles(turn);
+    showPass(turn, roles.brain, 'Brain for team ' + seatName(turn) + ' · name a piece, silently', function () { brainPick(turn); });
+  }
+  function movableTypes(seat) {
+    var g = app.game, types = {};
+    for (var y = 0; y < 8; y++) for (var x = 0; x < 8; x++) {
+      var p = g.pieceAt(x, y);
+      if (p && p.o === seat && !types[p.t] && g.legalMovesFrom(x, y).length) types[p.t] = true;
+    }
+    return ['k', 'q', 'r', 'b', 'n', 'p'].filter(function (t) { return types[t]; });
+  }
+  function brainPick(turn) {
+    if (app.screen !== 'game' || gameOver() || !app.hb || app.hb.seat !== turn || app.hb.type) return;
+    var roles = hbRoles(turn);
+    var body = h('div');
+    body.appendChild(h('p', { class: 'muted' }, '<b>' + esc(roles.brain) + '</b>, pick the piece type <b>' + esc(roles.hand) + '</b> must move. Choose quietly, then hand over the device.'));
+    var grid = h('div', { class: 'brain-grid' });
+    movableTypes(turn).forEach(function (t) {
+      var b = h('button', { class: 'brain-pick', 'aria-label': PIECE_NAME[t] },
+        '<img alt="" src="' + Pieces.url(t, seatColor(turn), S.pieceStyle) + '"><span>' + PIECE_NAME[t] + '</span>');
+      b.addEventListener('click', function () {
+        app.hb.type = t;
+        Sound.play('promote');
+        closeModal();
+        persist();
+        showPass(turn, roles.hand, 'Hand for team ' + seatName(turn) + ' · move a ' + PIECE_NAME[t]);
+        renderAll();
+      });
+      grid.appendChild(b);
+    });
+    body.appendChild(grid);
+    if (app.game.canUndo()) body.appendChild(h('div', { class: 'btn-row' })).appendChild(h('button', { class: 'ghost', onclick: function () { app.hb = null; closeModal(); undo(); } }, 'Undo last move'));
+    openModal('Brain · ' + seatName(turn), body, function () {
+      setTimeout(function () { if (app.hb && app.hb.seat === turn && !app.hb.type && !isOverlayOpen()) brainPick(turn); }, 260);
+    });
   }
 
   /* ---------------- whispers (Alliance) ---------------- */
@@ -520,18 +685,36 @@
   }
 
   /* ---------------- moves ---------------- */
+  function hbBlocked(p) {
+    if (!app.hb || !app.hb.type || p.t === app.hb.type) return false;
+    toast('The Brain said: ' + PIECE_NAME[app.hb.type], 1100);
+    return true;
+  }
+  function placeDuck(sq) {
+    var g = app.game, rec = g.placeDuck(sq[0], sq[1]);
+    if (!rec) return false;
+    app.selected = null; app.targets = []; app.hint = null;
+    Sound.play('move');
+    afterMove();
+    return true;
+  }
   function onPress(sq) {
     if (app.review !== null) { exitReview(); return false; }
     if (gameOver() || app.passOpen) return false;
     var turn = app.game.turn();
     if (!isHuman(turn)) return false;
     Sound.unlock();
+    if (isDuck() && app.game.phase === 'duck') {
+      if (!placeDuck(sq)) Sound.play('illegal');
+      return false;
+    }
     if (app.selected && app.targets.some(function (t) { return t.to[0] === sq[0] && t.to[1] === sq[1]; })) {
       tryMove(app.selected, sq);
       return false;
     }
     var p = app.game.pieceAt(sq[0], sq[1]);
     if (p && !p.dead && p.o === turn) {
+      if (hbBlocked(p)) return false;
       app.selected = sq;
       app.targets = app.game.legalMovesFrom(sq[0], sq[1]);
       renderBoard();
@@ -543,6 +726,8 @@
 
   function onDrop(from, to) {
     if (gameOver() || app.passOpen || app.review !== null) return false;
+    var fp = app.game.pieceAt(from[0], from[1]);
+    if (fp && hbBlocked(fp)) return false;
     var targets = app.game.legalMovesFrom(from[0], from[1]);
     var ok = targets.some(function (t) { return t.to[0] === to[0] && t.to[1] === to[1]; });
     if (!ok) { Sound.play('illegal'); return false; }
@@ -563,15 +748,17 @@
     var g = app.game;
     var mover = g.turn();
     var piece = g.pieceAt(from[0], from[1]);
-    var coachBefore = coachOn(mover) ? coachScan(mover) : null;
+    var coachBefore = coachOn(mover) && !isDuck() ? coachScan(mover) : null;
     var rec = g.move(from, to, promo);
     if (!rec) { Sound.play('illegal'); return; }
     app.lastMover = mover;
+    app.hb = null;
     // animation
     if (app.animNext === 'none') app.animNext = null;
     else {
       var anim = { from: from, to: to };
-      if (rec.castle) anim.rook = rec.castle;
+      if (rec.castle && typeof rec.castle === 'object') anim.rook = rec.castle;
+      else if (variantOf() === 'chess960' && rec.castle) anim = null;
       else if (piece && piece.t === 'k' && !isFour() && Math.abs(to[0] - from[0]) === 2) {
         var y = from[1], ks = to[0] > from[0];
         anim.rook = { from: [ks ? 7 : 0, y], to: [ks ? 5 : 3, y] };
@@ -582,6 +769,24 @@
     app.selected = null; app.targets = []; app.hint = null;
     playMoveSounds(rec, piece);
     announceEvents(rec);
+    if (isDuck() && g.phase === 'duck') {
+      // second half of the turn: the duck
+      if (!isHuman(mover)) {
+        var token = app.botToken, d = app.botDuck;
+        renderAll();
+        setTimeout(function () {
+          if (token !== app.botToken || g.phase !== 'duck') return;
+          if (!d || !g.placeDuck(d[0], d[1])) { var ts = g.duckTargets(); d = ts[Math.floor(Math.random() * ts.length)]; g.placeDuck(d[0], d[1]); }
+          Sound.play('move');
+          afterMove();
+        }, 420);
+        return;
+      }
+      app.targets = g.duckTargets().map(function (t) { return { to: t }; });
+      persist();
+      renderAll();
+      return;
+    }
     if (coachBefore && !g.isOver()) {
       var verdict = coachVerdict(mover, coachBefore, coachScan(mover));
       if (verdict) { verdict.seat = mover; app.pendingCoach = verdict; }
@@ -610,6 +815,7 @@
       else if (e.type === 'resign') msgs.push(n + ' resigned');
     });
     if (msgs.length && !gameOver()) { toast(msgs.join(' · '), 2200); Sound.play('eliminate'); }
+    else if (rec.check && !gameOver() && variantOf() === 'threecheck') toast('Check ' + app.game.checksBy(rec.seat) + ' of 3', 1000);
     else if (rec.check && !gameOver()) toast('Check!', 800);
   }
 
@@ -636,6 +842,7 @@
       var wait = Math.max(0, (isFour() ? 380 : 450) - (Date.now() - t0));
       setTimeout(function () {
         if (token !== app.botToken || !m || gameOver()) return;
+        app.botDuck = m.duck || null;
         commitMove(m.from, m.to, m.promo);
       }, wait);
     }, 60);
@@ -706,10 +913,11 @@
     app.setup.players.forEach(function (p, i) {
       if (p.ctrl !== 'human') return;
       var outcome = r.draw ? 'draw' : r.winners.indexOf(i) >= 0 ? 'win' : 'loss';
+      if (isTeamMode()) { roster(i).forEach(function (nm) { Store.recordResult(nm, mode, outcome); }); return; }
       Store.recordResult(p.name, mode, outcome, isFour() && mode === 'ffa' ? { points: app.game.state.score[i] } : null);
     });
     var hs = [];
-    app.setup.players.forEach(function (p, i) { if (p.ctrl === 'human') hs.push(i); });
+    if (!isTeamMode()) app.setup.players.forEach(function (p, i) { if (p.ctrl === 'human') hs.push(i); });
     for (var a1 = 0; a1 < hs.length; a1++) for (var b1 = a1 + 1; b1 < hs.length; b1++) {
       var si = hs[a1], sj = hs[b1];
       if (r.draw) { Store.recordRivalry(seatName(si), seatName(sj), 'draw'); continue; }
@@ -719,6 +927,7 @@
       else if (wj && !wi) Store.recordRivalry(seatName(si), seatName(sj), 'b');
     }
     app.story = gameStory();
+    if (app.setup.tourney) recordTourneyResult(r);
     Store.addToArchive({
       date: Date.now(), mode: mode, story: app.story,
       players: app.setup.players.map(function (p) { return { name: p.name, ctrl: p.ctrl, color: p.color }; }),
@@ -732,6 +941,7 @@
     Sound.play('end');
     var humanWon = !r.draw && r.winners.some(function (w) { return isHuman(w); });
     if (humanWon || humanSeats().length === 0 || (!r.draw && app.setup.players.every(function (p) { return p.ctrl === 'human'; }))) confetti();
+    if (app.onGameEnd) { var cb = app.onGameEnd; app.onGameEnd = null; setTimeout(function () { cb(r); }, 650); return; }
     setTimeout(showResult, 650);
   }
 
@@ -782,6 +992,14 @@
       if (rv) body.appendChild(h('div', { class: 'rivalry' }, '⚔ <span>' + esc(Store.rivalryText(rv)) + '</span>'));
     }
     var row = h('div', { class: 'btn-row' });
+    if (app.setup.tourney) {
+      if (app.tourneyNote) body.insertBefore(h('div', { class: 'rivalry' }, '🏆 <span>' + esc(app.tourneyNote) + '</span>'), body.children[1] || null);
+      row.appendChild(h('button', { class: 'primary', onclick: function () { closeModal(); openTourney(); } }, 'Tournament standings'));
+      row.appendChild(h('button', { class: 'ghost', onclick: function () { closeModal(); enterReview(0); } }, 'Replay game'));
+      body.appendChild(row);
+      openModal('Game over', body);
+      return;
+    }
     row.appendChild(h('button', { class: 'primary', onclick: function () { closeModal(); rematch(false); } }, 'Rematch'));
     if (!isFour()) row.appendChild(h('button', { class: 'ghost', onclick: function () { closeModal(); rematch(true); } }, 'Swap sides'));
     else row.appendChild(h('button', { class: 'ghost', onclick: function () { closeModal(); rematch(true); } }, 'Rotate seats'));
@@ -856,7 +1074,7 @@
     if (!humanSeats().length && app.game.canUndo() && guard === 0) { /* bots only: one ply */ }
     app.finished = gameOver();
     app.selected = null; app.targets = []; app.hint = null; app.animNext = null;
-    app.lastMover = null;
+    app.lastMover = null; app.hb = null;
     Sound.play('click');
     persist();
     renderAll();
@@ -922,7 +1140,7 @@
   function boardView() {
     var g = app.game, turn = g.turn();
     var v = {
-      pieceUrl: function (t, o, dead) { return Pieces.url(t, seatColor(o), S.pieceStyle, dead); },
+      pieceUrl: function (t, o, dead) { return t === 'd' ? Pieces.url('d') : Pieces.url(t, seatColor(o), S.pieceStyle, dead); },
       pieceAngle: pieceAngleFn(),
       showLegal: S.showLegal,
       showLastMove: S.showLastMove,
@@ -941,6 +1159,7 @@
       return v;
     }
     v.pieceAt = function (x, y) { return g.pieceAt(x, y); };
+    v.marks = variantMarks();
     v.lastMove = isFour() ? g.state.lastMove : g.lastMove();
     v.checks = g.kingInCheck();
     v.selected = app.selected;
@@ -955,10 +1174,28 @@
       if (v.lastMove && !(vis.visible(v.lastMove.to[0], v.lastMove.to[1]) || fs.indexOf(app.game.pieceAt(v.lastMove.to[0], v.lastMove.to[1]) ? app.game.pieceAt(v.lastMove.to[0], v.lastMove.to[1]).o : -1) >= 0)) v.lastMove = null;
       v.checks = v.checks.filter(function (k) { return vis.visible(k[0], k[1]); });
     }
-    v.movable = function (p) { return !gameOver() && p.o === turn && isHuman(turn) && app.review === null; };
+    v.movable = function (p) {
+      return !gameOver() && p.o === turn && isHuman(turn) && app.review === null && !(isDuck() && g.phase === 'duck') &&
+        !(app.hb && app.hb.type && p.t !== app.hb.type) && !(variantOf() === 'dice' && g.die && p.t !== g.die);
+    };
     if (app.animNext && app.animNext !== 'none') { v.animate = app.animNext; }
     app.animNext = null;
     return v;
+  }
+
+  // Extra square highlights for variants: the hill, the duck's next home, the Brain's piece type.
+  function variantMarks() {
+    var g = app.game, out = [];
+    if (variantOf() === 'koth') Object.keys(ClassicGame.HILL).forEach(function (k) { out.push([[k.charCodeAt(0) - 97, +k[1] - 1], 'hill']); });
+    if (isDuck() && g.phase === 'duck' && isHuman(g.turn())) out.push([g.lastMove().to, 'duck-from']);
+    var only = app.hb && app.hb.type ? app.hb.type : variantOf() === 'dice' && g.die ? g.die : null;
+    if (only && !gameOver() && isHuman(g.turn())) {
+      for (var y = 0; y < 8; y++) for (var x = 0; x < 8; x++) {
+        var p = g.pieceAt(x, y);
+        if (p && p.o === g.turn() && p.t === only && g.legalMovesFrom(x, y).length) out.push([[x, y], 'pick']);
+      }
+    }
+    return out;
   }
 
   function renderBoard() { app.board.render(boardView()); }
@@ -968,8 +1205,26 @@
     renderTags();
     renderMoves();
     renderScoreboard();
+    renderVariantBar();
+    renderDie();
     updateStatus();
     updateButtons();
+  }
+  function renderVariantBar() {
+    var vb = $('#variantBar');
+    if (!vb) return;
+    var v = variantOf(), mode = app.setup.mode, html = '';
+    if (isTeamMode()) {
+      html = '<b>' + esc(modeOf().title) + '</b>' + [0, 1].map(function (s) {
+        return '<span class="vb-team"><span class="swatch-dot sm" data-bg="' + seatColor(s) + '"></span>' + roster(s).map(esc).join(' · ') + '</span>';
+      }).join('');
+    } else if (mode === 'classic' && v !== 'standard') {
+      var info = (VARIANT_INFO[v] || '').replace(/^[^—]*— /, '');
+      html = '<b>' + esc(variantLabel(v)) + '</b><span>' + esc(info.charAt(0).toUpperCase() + info.slice(1)) + '</span>';
+    }
+    vb.innerHTML = html;
+    paint(vb);
+    vb.classList.toggle('hidden', !html);
   }
 
   function setStatus(text, seat) {
@@ -996,13 +1251,22 @@
     }
     var t = g.turn();
     var inCheck = g.kingInCheck().some(function (k) { var p = g.pieceAt(k[0], k[1]); return p && p.o === t; });
-    setStatus(seatName(t) + (isHuman(t) ? ' to move' : ' is thinking…') + (inCheck ? ' · check!' : ''), t);
+    if (isDuck() && g.phase === 'duck') { setStatus(seatName(t) + ' · now move the duck', t); return; }
+    if (isTeamMode() && isHuman(t)) {
+      var who = actorName(t);
+      if (app.setup.mode === 'handbrain') {
+        setStatus(app.hb && app.hb.type ? who + ' (Hand) · move a ' + PIECE_NAME[app.hb.type] : who + ' (Brain) is choosing…', t);
+      } else setStatus(who + ' for ' + seatName(t) + ' to move' + (inCheck ? ' · check!' : ''), t);
+      return;
+    }
+    var extra = variantOf() === 'dice' && g.die ? ' · must move a ' + PIECE_NAME[g.die] : '';
+    setStatus(seatName(t) + (isHuman(t) ? ' to move' : ' is thinking…') + extra + (inCheck ? (isDuck() ? ' · king in danger!' : ' · check!') : ''), t);
   }
 
   function updateButtons() {
     var g = app.game, over = gameOver();
     $('#gUndo').disabled = !g.canUndo();
-    $('#gHint').disabled = over || !isHuman(g.turn());
+    $('#gHint').disabled = over || !isHuman(g.turn()) || (isDuck() && g.phase === 'duck') || (app.setup.mode === 'handbrain' && !(app.hb && app.hb.type));
     $('#gDraw').disabled = over;
     $('#gResign').disabled = over || !humanSeats().length;
     $('#gWhisper').classList.toggle('hidden', !(app.setup.mode === 'teams' && app.setup.whispers));
@@ -1037,7 +1301,8 @@
       var out = isFour() && !g.state.alive[s];
       if (out) tag.classList.add('out');
       var who = '<div class="who"><span class="swatch-dot" data-bg="' + seatColor(s) + '"></span><span class="nm">' +
-        esc(seatName(s)) + (isHuman(s) ? '' : '<i class="ic ic-bot" title="Computer"></i>') + '</span></div>';
+        esc(seatName(s)) + (isTeamMode() && isHuman(s) && s === turn && !over ? ' <small>· ' + esc(actorName(s)) + '</small>' : '') +
+        (isHuman(s) ? '' : '<i class="ic ic-bot" title="Computer"></i>') + '</span></div>';
       var meta = '';
       if (isFour()) {
         var info = out ? esc(outLabel(g.state.out[s])) : app.setup.mode === 'ffa' ? '<span class="pts">' + g.state.score[s] + ' pts</span>' : '<span class="badge">' + (s % 2 ? 'Moon' : 'Sun') + '</span>';
@@ -1050,6 +1315,11 @@
         var adv = s === 0 ? bal : -bal;
         var capsHtml = caps.map(function (c) { return '<img alt="" src="' + Pieces.url(c.t, seatColor(c.o), S.pieceStyle) + '">'; }).join('') +
           (adv > 0 ? '<b>+' + adv + '</b>' : '');
+        if (variantOf() === 'threecheck') {
+          var ck = g.checksBy(s);
+          capsHtml = '<span class="checks" title="Checks given">' + [0, 1, 2].map(function (k) { return '<i class="' + (k < ck ? 'on' : '') + '"></i>'; }).join('') + '</span>' + capsHtml;
+        }
+        if (variantOf() === 'armageddon' && s === 1) capsHtml = '<span class="badge">draw odds</span>' + capsHtml;
         meta = '<div class="meta"><span class="caps">' + capsHtml + '</span>' + (app.clocks ? '<span class="clock" data-seat="' + s + '"></span>' : '') + '</div>';
       }
       tag.innerHTML = who + meta;
@@ -1163,27 +1433,30 @@
     openModal(title, body);
   }
 
-  function showPromo(seat, cb) {
+  function showPromo(seat, cb) { showPromoColor(seatColor(seat), cb); }
+  function showPromoColor(color, cb) {
     var box = $('#promoChoices');
     box.innerHTML = '';
     ['q', 'r', 'b', 'n'].forEach(function (t) {
       var b = h('button', { 'aria-label': { q: 'Queen', r: 'Rook', b: 'Bishop', n: 'Knight' }[t] });
-      b.style.backgroundImage = 'url("' + Pieces.url(t, seatColor(seat), S.pieceStyle) + '")';
+      b.style.backgroundImage = 'url("' + Pieces.url(t, color, S.pieceStyle) + '")';
       b.addEventListener('click', function () { $('#promo').classList.add('hidden'); cb(t); });
       box.appendChild(b);
     });
     $('#promo').classList.remove('hidden');
   }
 
-  function showPass(seat) {
+  function showPass(seat, who, subText, after) {
     app.passOpen = true;
-    $('#passName').textContent = seatName(seat);
+    app.passAfter = after || null;
+    $('#passName').textContent = who || seatName(seat);
     var d = $('#passDot');
     d.style.background = seatColor(seat); d.style.color = seatColor(seat);
     var seatLabel = MODES[app.setup.mode].seats[seat];
     var sub = (seatName(seat) === seatLabel ? '' : seatLabel) + (app.setup.mode === 'teams' ? ' · Team ' + (seat % 2 ? 'Moon' : 'Sun') : '');
     if (app.clocks) sub += (sub ? ' · ' : '') + fmtClock(app.clocks[seat]) + ' left';
     sub = sub.replace(/^ · /, '');
+    if (subText) sub = subText + (app.clocks ? ' · ' + fmtClock(app.clocks[seat]) + ' left' : '');
     $('#passSub').textContent = sub;
     $('#pass').classList.toggle('opaque', !!app.setup.fog);
     $('#pass').classList.remove('hidden');
@@ -1191,6 +1464,7 @@
   }
   function hidePass() {
     app.passOpen = false;
+    app.passAfter = null;
     $('#pass').classList.add('hidden');
     app.lastTick = performance.now();
   }
@@ -1260,7 +1534,8 @@
       return g.pgn({
         Event: 'Aurum Chess (local)', Site: 'This device',
         Date: d.getFullYear() + '.' + ('0' + (d.getMonth() + 1)).slice(-2) + '.' + ('0' + d.getDate()).slice(-2),
-        White: seatName(0), Black: seatName(1), TimeControl: t ? (t.min * 60) + '+' + t.inc : '-'
+        White: isTeamMode() ? roster(0).join(' / ') : seatName(0), Black: isTeamMode() ? roster(1).join(' / ') : seatName(1),
+        TimeControl: t ? (t.min * 60) + '+' + t.inc : '-'
       });
     }
     var lines = ['Aurum Chess — ' + modeOf().title, 'Players: ' + [0, 1, 2, 3].map(function (s) { return modeOf().seats[s] + ' ' + seatName(s); }).join(', ')];
@@ -1470,7 +1745,7 @@
           tot.played += x.played; tot.won += x.won; tot.lost += x.lost; tot.drawn += x.drawn; tot.best = Math.max(tot.best, x.best || 0);
         });
         var pct = tot.played ? Math.round(100 * tot.won / tot.played) + '%' : '—';
-        var per = Object.keys(p.modes).map(function (m) { var x = p.modes[m]; return MODES[m].title + ' ' + x.won + '/' + x.played + (m === 'ffa' && x.points ? ' · ' + x.points + ' pts' : ''); }).join(' · ');
+        var per = Object.keys(p.modes).map(function (m) { var x = p.modes[m]; return (MODES[m] ? MODES[m].title : m === 'bughouse' ? 'Bughouse' : m) + ' ' + x.won + '/' + x.played + (m === 'ffa' && x.points ? ' · ' + x.points + ' pts' : ''); }).join(' · ');
         t += '<tr><td><b>' + esc(p.name) + '</b><br><small class="muted">' + esc(per || 'no games yet') + '</small></td><td class="num">' + tot.played + '</td><td class="num">' + tot.won + '</td><td class="num">' + tot.drawn + '</td><td class="num">' + tot.lost + '</td><td class="num">' + pct + '</td><td class="num">' + tot.best + '</td>' +
           '<td><button class="icon-btn sm" data-del="' + esc(k) + '" aria-label="Delete">×</button></td></tr>';
       });
@@ -1568,6 +1843,18 @@
       '<ul><li>Partners sit opposite: <b>Red + Yellow</b> vs <b>Blue + Green</b>.</li>',
       '<li>You cannot capture your partner\'s pieces, and their pieces block yours.</li>',
       '<li>Checkmate either opponent to win for your team. Stalemate is a draw.</li></ul>',
+      '<h4>Variants (Classic setup)</h4>',
+      '<ul><li><b>Chess960</b>: the back rank is shuffled (bishops on opposite colours, king between the rooks). Castle by moving your king onto the rook, or straight to the g- or c-file; king and rook end where they would in normal chess.</li>',
+      '<li><b>Three-Check</b>: checkmate wins, and so does giving your third check. Dots on each name count checks.</li>',
+      '<li><b>King of the Hill</b>: bring your king safely to d4, e4, d5 or e5 (lit up on the board) to win at once.</li>',
+      '<li><b>Dice Chess</b>: at the start of each turn a die picks the piece type you must move (pawn, knight, bishop, rook, queen or king). If none of that type can move it rolls again. Check still has to be answered.</li>',
+      '<li><b>Armageddon</b>: White has more time (Black gets about four fifths), but a draw of any kind counts as a win for Black. Needs a clock.</li>',
+      '<li><b>Duck Chess</b>: every turn, move a piece and then move the duck to any other empty square. The duck blocks everyone and cannot be captured. There is no check: you may leave your king in danger, and capturing the king wins. A player with no move at all wins.</li></ul>',
+      '<h4>Team & party modes</h4>',
+      '<ul><li><b>Hand & Brain</b>: two per side. The Brain picks a piece type in secret, the Hand must move one of that type. The device is handed over in between; roles can swap every move.</li>',
+      '<li><b>Relay</b>: up to four per side. Teammates take turns move by move, no talking. The hand-off screen names who is next.</li>',
+      '<li><b>Tournament Night</b>: 3–8 names. Round robin (everyone plays everyone; win 1, draw ½, Sonneborn-Berger tie-break), knockout (a drawn game goes to an Armageddon decider) or winner-stays-on. Standings are kept on this device.</li>',
+      '<li><b>Bughouse</b>: two boards side by side, four players. Team Sun plays White on board A and Black on board B. Pieces you capture go to your partner, who can drop one on an empty square as their move (pawns not on the first or last rank; promoted pieces return as pawns). Mate or a flag on either board ends the match. Bughouse matches are not saved if you leave.</li></ul>',
       '<h4>Special features</h4>',
       '<ul><li><b>Coach</b> (turn on per player in setup): warns right after a move that leaves a piece hanging or allows mate in one, highlights the danger, and offers up to 3 free take-backs per game.</li>',
       '<li><b>Fog of war</b>: you only see your own pieces and the squares they can move to or attack. Everything else is dark, and other players\' moves show as •••. The hand-off screen hides the board while the device changes hands. Normal check rules still apply.</li>',
@@ -1577,14 +1864,171 @@
       '<h4>Shortcuts</h4>',
       '<p><b>U</b> undo · <b>F</b> rotate board · <b>M</b> sound · <b>←/→</b> step through moves · <b>Esc</b> close</p>',
       '<h4>Credits</h4>',
-      '<p class="muted small">Classic rules: <a class="gold-link" href="https://github.com/jhlywa/chess.js" target="_blank" rel="noopener noreferrer">chess.js</a> (BSD-2-Clause). Piece shapes: Colin M.L. Burnett\'s chess set (GPLv2+), recoloured. Four-player engine, computer players, design and sounds: Aurum Chess.</p>'
+      '<p class="muted small">Classic rules and drops: <a class="gold-link" href="https://github.com/jhlywa/chess.js" target="_blank" rel="noopener noreferrer">chess.js</a> (BSD-2-Clause). Piece shapes: Colin M.L. Burnett\'s chess set (GPLv2+), recoloured. Four-player, Duck Chess and Bughouse engines, computer players, design and sounds: Aurum Chess. Duck Chess was invented by Tim Paulden.</p>'
     ].join(''));
+  }
+
+  /* ================================================================== */
+  /*  Tournament Night                                                   */
+  /* ================================================================== */
+  function recordTourneyResult(r) {
+    app.tourneyNote = '';
+    var t = Store.loadTourney();
+    if (!t || t.id !== app.setup.tourney || !app.setup.tmatch) return;
+    var outcome = r.draw ? 'draw' : r.winners[0] === 0 ? 'a' : 'b';
+    var m = t.matches.filter(function (x) { return x.id === app.setup.tmatch; })[0];
+    if (!m || !Tourney.record(t, m.id, outcome)) return;
+    Store.saveTourney(t);
+    if (t.done) app.tourneyNote = t.champion + ' is the champion of the night!';
+    else if (outcome === 'draw' && t.format === 'knockout') app.tourneyNote = 'Drawn — an Armageddon decider settles it.';
+    else { var nx = Tourney.next(t); if (nx) app.tourneyNote = 'Next up: ' + nx.a + ' vs ' + nx.b + '.'; }
+  }
+
+  function openTourney() {
+    if (!app.tDraft) app.tDraft = { names: ['', '', '', ''], format: 'roundrobin', variant: 'standard', time: '5+0' };
+    renderTourney();
+    show('tourney');
+  }
+
+  function renderTourney() {
+    var box = $('#tourneyBody');
+    box.innerHTML = '';
+    var t = Store.loadTourney();
+    if (!t) { renderTourneySetup(box); return; }
+    var head = h('section', { class: 'panel t-head' });
+    var pr = Tourney.progress(t);
+    head.appendChild(h('div', { class: 't-meta' },
+      '<span class="badge">' + esc(Tourney.FORMATS[t.format]) + '</span><span class="badge">' + esc(variantLabel(t.variant)) + '</span>' +
+      '<span class="badge">' + esc(t.time === 'none' ? 'No clock' : t.time.replace('+', ' + ')) + '</span>' +
+      '<span class="muted">' + pr.done + (pr.total ? ' of ' + pr.total : '') + ' games played</span>'));
+    var nx = Tourney.next(t);
+    if (t.done) {
+      head.appendChild(h('div', { class: 't-champion' },
+        '<img alt="" src="' + Pieces.url('k', '#d9a94e', S.pieceStyle) + '"><div><small>Champion of the night</small><h3>' + esc(t.champion || '—') + '</h3></div>'));
+      if (!app.tCelebrated || app.tCelebrated !== t.id) { app.tCelebrated = t.id; setTimeout(confetti, 300); }
+    } else if (nx) {
+      var card = h('div', { class: 't-next' });
+      card.appendChild(h('div', { class: 't-vs' },
+        '<span><img alt="" src="' + Pieces.url('k', S.seatColors.classic[0], S.pieceStyle) + '">' + esc(nx.a) + '</span><em>vs</em>' +
+        '<span><img alt="" src="' + Pieces.url('k', S.seatColors.classic[1], S.pieceStyle) + '">' + esc(nx.b) + '</span>'));
+      card.appendChild(h('p', { class: 'muted' }, (nx.decider ? '<b>Armageddon decider</b> · ' : '') + 'Round ' + nx.round + ' · ' + esc(nx.a) + ' has White'));
+      card.appendChild(h('button', { class: 'primary big', onclick: function () { playTourneyMatch(t, nx); } }, 'Play this game'));
+      head.appendChild(card);
+    }
+    box.appendChild(head);
+
+    var st = Tourney.standings(t);
+    var tbl = '<table class="table t-table"><tr><th>#</th><th>Player</th><th class="num">P</th><th class="num">W</th><th class="num">D</th><th class="num">L</th><th class="num">Pts</th></tr>';
+    st.forEach(function (r, i) {
+      tbl += '<tr class="' + (r.out ? 'out' : '') + (t.done && i === 0 ? ' gold' : '') + '"><td>' + (i + 1) + '</td><td>' + esc(r.name) + '</td><td class="num">' + r.played +
+        '</td><td class="num">' + r.won + '</td><td class="num">' + r.drawn + '</td><td class="num">' + r.lost + '</td><td class="num"><b>' + r.points + '</b></td></tr>';
+    });
+    var sp = h('section', { class: 'panel' });
+    sp.appendChild(h('h3', {}, t.format === 'knockout' ? 'Field' : 'Standings'));
+    sp.appendChild(h('div', {}, tbl + '</table>'));
+    box.appendChild(sp);
+
+    var gp = h('section', { class: 'panel' });
+    gp.appendChild(h('h3', {}, 'Games'));
+    var ul = h('ol', { class: 't-games' });
+    t.matches.forEach(function (m) {
+      var res = !m.result ? (m === nx ? 'next' : '') : m.result === 'draw' ? '½ – ½' : m.result === 'a' ? '1 – 0' : '0 – 1';
+      ul.appendChild(h('li', { class: m.result ? 'done' : m === nx ? 'now' : '' },
+        '<span class="r">R' + m.round + '</span><span class="p' + (m.result === 'a' ? ' win' : '') + '">' + esc(m.a) + '</span><b>' + res + '</b><span class="p' + (m.result === 'b' ? ' win' : '') + '">' + esc(m.b) + '</span>' +
+        (m.decider ? '<span class="badge">Armageddon</span>' : '')));
+    });
+    gp.appendChild(ul);
+    box.appendChild(gp);
+
+    var row = h('div', { class: 'btn-row' });
+    row.appendChild(h('button', { class: 'ghost', onclick: function () {
+      confirmDialog(t.done ? 'New tournament?' : 'End this tournament?', t.done ? 'Standings are cleared. Games stay in History.' : 'The standings so far will be lost. Games already played stay in History.', t.done ? 'Start over' : 'End it', function () {
+        Store.clearTourney();
+        app.tDraft = { names: t.players.slice(), format: t.format, variant: t.variant, time: t.time };
+        renderTourney();
+      });
+    } }, t.done ? 'New tournament' : 'End tournament'));
+    box.appendChild(row);
+    paint(box);
+    Motion.stagger(box);
+  }
+
+  function renderTourneySetup(box) {
+    var d = app.tDraft;
+    var dl = $('#profileNames');
+    dl.innerHTML = Store.profileNames().map(function (n) { return '<option value="' + esc(n) + '">'; }).join('');
+    var pp = h('section', { class: 'panel' });
+    pp.appendChild(h('h3', {}, 'Players · ' + Tourney.MIN + ' to ' + Tourney.MAX));
+    var list = h('div', { class: 't-names' });
+    d.names.forEach(function (nm, i) {
+      var inp = h('input', { type: 'text', value: nm, maxlength: 24, list: 'profileNames', placeholder: 'Player ' + (i + 1), 'aria-label': 'Player ' + (i + 1), autocomplete: 'off' });
+      inp.addEventListener('input', function () { d.names[i] = inp.value; });
+      list.appendChild(inp);
+    });
+    pp.appendChild(list);
+    var tools = h('div', { class: 'row-actions' });
+    if (d.names.length < Tourney.MAX) tools.appendChild(h('button', { class: 'chip', onclick: function () { d.names.push(''); renderTourney(); } }, '+ Player'));
+    if (d.names.length > Tourney.MIN) tools.appendChild(h('button', { class: 'chip', onclick: function () { d.names.pop(); renderTourney(); } }, '− Player'));
+    pp.appendChild(tools);
+    box.appendChild(pp);
+
+    var fp = h('section', { class: 'panel' });
+    fp.appendChild(h('h3', {}, 'Format'));
+    var fchips = h('div', { class: 'chips' });
+    Object.keys(Tourney.FORMATS).forEach(function (f) {
+      fchips.appendChild(h('button', { class: 'chip' + (d.format === f ? ' active' : ''), onclick: function () { d.format = f; Sound.play('click'); renderTourney(); } }, Tourney.FORMATS[f]));
+    });
+    fp.appendChild(fchips);
+    fp.appendChild(h('p', { class: 'muted variant-note' }, {
+      roundrobin: 'Everyone plays everyone once. Win 1, draw ½. Ties are split by the Sonneborn-Berger score.',
+      knockout: 'Lose and you are out. Odd fields give a bye. A drawn game goes to an Armageddon decider.',
+      winnerstays: 'The winner keeps the board, the loser joins the back of the queue. Most points after ' + Math.max(4, 2 * (d.names.length - 1)) + ' games wins.'
+    }[d.format]));
+    var vsel = h('select', { 'aria-label': 'Variant' });
+    VARIANT_LIST.forEach(function (o) { var op = h('option', { value: o[0] }, o[1]); if (o[0] === d.variant) op.selected = true; vsel.appendChild(op); });
+    vsel.addEventListener('change', function () { d.variant = vsel.value; });
+    var vf = h('div', { class: 'field' });
+    vf.appendChild(h('div', { class: 'lbl' }, '<span>Variant</span><small>Every game of the night</small>'));
+    vf.appendChild(vsel);
+    fp.appendChild(vf);
+    fp.appendChild(h('h3', {}, 'Clock'));
+    var tchips = h('div', { class: 'chips' });
+    TIMES.filter(function (x) { return x.id !== 'custom'; }).forEach(function (x) {
+      tchips.appendChild(h('button', { class: 'chip' + (d.time === x.id ? ' active' : ''), onclick: function () { d.time = x.id; Sound.play('click'); renderTourney(); } }, x.label));
+    });
+    fp.appendChild(tchips);
+    box.appendChild(fp);
+
+    box.appendChild(h('button', { class: 'primary big', onclick: function () {
+      var names = d.names.map(Store.cleanName).filter(Boolean);
+      var t;
+      try { t = Tourney.create({ players: names, format: d.format, variant: d.variant, time: d.time }); }
+      catch (e) { toast(e.message, 1800); return; }
+      names.forEach(function (n) { Store.addProfile(n); });
+      Store.saveTourney(t);
+      Sound.play('promote');
+      renderTourney();
+    } }, 'Start the tournament'));
+    Motion.stagger(box);
+  }
+
+  function playTourneyMatch(t, m) {
+    var s = defaultSetup('classic');
+    s.players[0].name = m.a; s.players[1].name = m.b;
+    s.variant = m.variant || t.variant;
+    s.time = t.time;
+    if (s.variant === 'armageddon' && s.time === 'none') s.time = '5+0';
+    s.tourney = t.id; s.tmatch = m.id;
+    app.tourneyNote = '';
+    Sound.unlock();
+    newGame(s);
   }
 
   function goHome() {
     cancelBot();
     hidePass();
     persist();
+    if (app.setup && app.setup.tourney && gameOver() && Store.loadTourney()) { openTourney(); return; }
     show('home');
   }
 
@@ -1606,6 +2050,14 @@
       });
     });
     $$('[data-back]').forEach(function (b) { b.addEventListener('click', function () { show('home'); }); });
+    $$('.more-card').forEach(function (b) {
+      b.addEventListener('click', function () {
+        Sound.unlock(); Sound.play('click');
+        if (b.dataset.special === 'tourney') openTourney();
+        else if (b.dataset.special === 'bughouse') Bughouse.openSetup();
+        else openSetup(b.dataset.mode, b.dataset.variant);
+      });
+    });
     $('#ctMin').addEventListener('change', function () { app.setupDraft.customMin = +this.value; });
     $('#ctInc').addEventListener('change', function () { app.setupDraft.customInc = +this.value; });
     $('#shuffleSeats').addEventListener('click', function () {
@@ -1629,6 +2081,13 @@
         p.name = Store.cleanName(p.name) || MODES[s.mode].seats[i];
         p.color = safeColor(p.color, (MODES[s.mode].four ? S.seatColors.four : S.seatColors.classic)[i]);
       });
+      if (s.mode === 'classic' && s.variant === 'armageddon' && s.time === 'none') { s.time = '5+0'; toast('Armageddon needs a clock: 5 min vs 4 min', 1600); }
+      if (s.mode === 'classic' && s.variant === 'duck') s.fog = false;
+      if (s.roster) s.roster = s.roster.map(function (r, i) {
+        var out = r.map(Store.cleanName).filter(Boolean);
+        return out.length ? out : [MODES[s.mode].seats[i] + ' 1'];
+      });
+      if (s.roster) s.roster.forEach(function (r, i) { if (s.players[i].ctrl === 'human') r.forEach(Store.addProfile); });
       Store.saveSetup(s.mode, s);
       s.players.forEach(function (p) { if (p.ctrl === 'human') Store.addProfile(p.name); });
       Sound.unlock();
@@ -1655,7 +2114,9 @@
     $('#rvNext').addEventListener('click', function () { stepReview(1); });
     $('#rvLast').addEventListener('click', function () { if (gameOver()) enterReview(app.game.plyCount()); else exitReview(); });
     $('#passGo').addEventListener('click', function () {
+      var after = app.passAfter; app.passAfter = null;
       hidePass(); Sound.play('click');
+      if (after) after();
       var s = app.deliverAfterPass; app.deliverAfterPass = null;
       if (s !== null && s === app.game.turn()) setTimeout(function () { deliverWhisper(s); }, 200);
     });
@@ -1690,6 +2151,13 @@
     }
   }
 
+  // Small toolkit shared with the Bughouse screen.
+  window.AurumUI = {
+    h: h, esc: esc, paint: paint, show: show, toast: toast, openModal: openModal, closeModal: closeModal,
+    confirmDialog: confirmDialog, confetti: confetti, settings: function () { return S; }, safeColor: safeColor,
+    fmtClock: fmtClock, showPromo: function (color, cb) { showPromoColor(color, cb); }, isOverlayOpen: isOverlayOpen,
+    TIMES: TIMES, timeSpec: timeSpec, goHome: function () { show('home'); }
+  };
   init();
   window.AurumApp = app; // handy for debugging
 })();

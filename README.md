@@ -19,9 +19,17 @@ It is plain HTML/CSS/JS with no build step and no dependencies to install.
   python3 -m http.server 8080
   ```
   Then open <http://localhost:8080>. A service worker caches every file, so it keeps working with no connection.
-- **Tests:** `npm test` (Node 18+). Covers the four-player rules engine, the classic adapter and the computer player.
+- **Tests:** `npm test` (Node 18+). Covers the four-player rules engine, the classic adapter and variants, Duck Chess, Bughouse, Tournament Night, the computer players and input hygiene.
 
 ## Features
+
+**Ways to play**
+- **Classic** 1 v 1, **Four Kingdoms** (4-player free-for-all) and **Alliance** (2 v 2).
+- **Variants** for 1 v 1: Chess960, Three-Check, King of the Hill, Dice Chess, Armageddon (Black has draw odds, White has more time) and Duck Chess.
+- **Hand & Brain**: the Brain names a piece type, the Hand must move one. Roles can swap every move.
+- **Relay**: up to four per side take turns move by move.
+- **Tournament Night**: 3–8 players, round robin, knockout (Armageddon deciders) or winner-stays-on, with standings kept on the device.
+- **Bughouse**: two boards side by side for four players; captured pieces go to your partner, who drops them in.
 
 **Pass-and-play (same hardware)**
 - The board turns so whoever is to move sits at the bottom (90° steps in four-player mode).
@@ -74,7 +82,10 @@ These follow the widely played four-player variant:
 index.html            app shell (home, setup, game, overlays)
 css/style.css         golden-brown design system, board themes, responsive layout
 js/vendor/chess.js    chess.js 1.4.0 (BSD-2-Clause): classic move generation & rules
-js/classic.js         1v1 adapter around chess.js + alpha-beta computer opponent
+js/classic.js         1v1 adapter around chess.js + variants (960, Three-Check, KotH, Dice, Armageddon) + alpha-beta computer opponent
+js/duck.js            Duck Chess rules engine + bot
+js/tourney.js         Tournament Night pairings, results and standings
+js/bughouse.js        Bughouse two-board engine (pockets, drops) + its screen
 js/four.js            four-player / teams rules engine + bot (written for this project)
 js/insight.js         story-of-the-game recaps and fog-of-war vision
 js/board.js           board renderer: 8×8 and 14×14, rotation, tap & drag
@@ -93,13 +104,13 @@ I surveyed popular chess apps (lichess, chess.com, and pass-and-play and four-pl
 Good next steps:
 
 1. ~~Coach, fog of war, partner whispers, rivalries, story of the game~~ (done)
-1. **Chess960 / Fischer Random:** random back rank for 1v1. Needs a castling implementation for 960, because chess.js only handles standard castling.
+1. ~~Chess960, Three-Check, King of the Hill, Dice, Armageddon, Duck Chess, Hand & Brain, Relay, Bughouse~~ (done)
 2. **Puzzles / daily tactic:** a bundled offline puzzle pack (for example a curated subset of the CC0 lichess puzzle database).
 3. **Stronger offline engine:** Stockfish compiled to WebAssembly (GPL) as an optional "Grandmaster" level and for post-game analysis with an evaluation bar.
 4. **More four-player variants:** "King of the Hill" centre squares, 4-player Teams with shared clocks, a claim-win rule when one player leads by 21+ points, and en passant.
 5. **Accessibility:** move announcements for screen readers, colour-blind piece outlines and patterns, and keyboard square navigation.
 6. **Board editor:** set up any position to practise endgames or teach.
-7. **Local tournament mode:** round-robin or Swiss for a group sharing one device, with a standings table.
+7. ~~Local tournament mode~~ (done: round robin, knockout, winner-stays-on). Swiss pairing could follow.
 8. **Desktop / mobile wrappers:** Capacitor (Android/iOS) or Tauri (desktop) store builds from this same code, still fully offline.
 
 ## Licences

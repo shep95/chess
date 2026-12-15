@@ -5,7 +5,7 @@
   "description": "Offline pass-and-play chess: 1v1, four-player free-for-all and 2v2 teams.",
   "scripts": {
     "start": "python3 -m http.server 8080",
-    "test": "node tests/four.test.js && node tests/classic.test.js && node tests/insight.test.js && node tests/security.test.js"
+    "test": "node tests/four.test.js && node tests/classic.test.js && node tests/insight.test.js && node tests/variants.test.js && node tests/duck.test.js && node tests/tourney.test.js && node tests/bughouse.test.js && node tests/security.test.js"
   },
   "license": "GPL-2.0-or-later"
 }

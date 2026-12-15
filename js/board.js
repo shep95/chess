@@ -116,7 +116,7 @@
     var n = this.n, self = this;
     this.squares.forEach(function (d) {
       if (!d) return;
-      d.classList.remove('last', 'sel', 'check', 'target', 'cap', 'hint', 'threat');
+      d.classList.remove('last', 'sel', 'check', 'target', 'cap', 'hint', 'threat', 'hill', 'duck-from', 'pick');
       if (view.fog) d.classList.toggle('fog', !view.fog(+d.dataset.x, +d.dataset.y));
       else d.classList.remove('fog');
     });
@@ -125,6 +125,7 @@
       var d = self.squareEl(xy[0], xy[1]);
       if (d) d.classList.add(cls);
     }
+    (view.marks || []).forEach(function (m) { mark(m[0], m[1]); });
     if (view.lastMove && view.showLastMove !== false) { mark(view.lastMove.from, 'last'); mark(view.lastMove.to, 'last'); }
     (view.checks || []).forEach(function (k) { mark(k, 'check'); });
     if (view.selected) mark(view.selected, 'sel');

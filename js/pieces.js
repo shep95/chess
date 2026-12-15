@@ -45,7 +45,18 @@
    * style: 'gilded' (gradient body, warm gold rim) | 'flat' (classic flat)
    * color: body colour; dead: grey out (eliminated players in 4-player)
    */
+  // Duck Chess: a neutral gilded duck that belongs to nobody.
+  var DUCK = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 45 45"><defs><linearGradient id="d" x1="0" y1="0" x2="0.3" y2="1"><stop offset="0" stop-color="#fbe7a6"/><stop offset=".55" stop-color="#e3b14a"/><stop offset="1" stop-color="#a8731f"/></linearGradient></defs>' +
+    '<g stroke="#4a3112" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round">' +
+    '<path fill="url(#d)" d="M9 27c0-4 3-6.5 7-6.5h3.5c-2.6-1.6-4-4-4-6.8C15.5 9 19.2 6 23.6 6c4.6 0 8 3.4 8 7.6 0 2.2-.8 3.9-2.2 5.3 3.6.6 7.6 1.4 8.6-2.4 1.6 1.2 2.4 4 1.6 7.4-1.2 5.6-6.6 10.6-15.6 10.6H18C12.6 34.5 9 31.4 9 27z"/>' +
+    '<path fill="#e0701f" d="M31 12.2c2.2-.6 5 0 6.4 1.4-1.6 1.6-4.2 2.4-6.6 1.6"/>' +
+    '<path fill="none" d="M18 26.5c3 2.8 8 3 12 .6"/>' +
+    '<path fill="#3a2a14" stroke="#4a3112" stroke-width="1.4" d="M10 38h25"/></g>' +
+    '<circle cx="26.4" cy="11.6" r="1.5" fill="#22170b"/></svg>';
+  var DUCK_URL = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(DUCK);
+
   function pieceUrl(type, color, style, dead) {
+    if (type === 'd') return DUCK_URL;
     var key = type + color + style + (dead ? 'd' : '');
     if (cache[key]) return cache[key];
     var body = dead ? '#8c8579' : color;

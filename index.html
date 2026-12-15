@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
   <meta name="theme-color" content="#0e0b08">
-  <meta name="description" content="Aurum Chess: 1v1, four-player and 2v2 team chess for one shared device. Offline, private, no accounts.">
+  <meta name="description" content="Aurum Chess: 1v1, four-player, 2v2, Bughouse, Duck, Chess960 and tournament nights for one shared device. Offline, private, no accounts.">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -79,6 +79,22 @@
       <span class="chev">›</span>
     </button>
 
+    <section class="more" aria-labelledby="moreTitle">
+      <h3 id="moreTitle" class="more-title"><span class="rule"></span>More ways to play<span class="rule"></span></h3>
+      <div class="more-grid">
+        <button class="more-card" data-mode="classic" data-variant="chess960"><span class="more-glyph" aria-hidden="true">960</span><span class="more-text"><b>Chess960</b><small>Shuffled back rank, no theory</small></span></button>
+        <button class="more-card" data-mode="classic" data-variant="threecheck"><span class="more-glyph" aria-hidden="true">+3</span><span class="more-text"><b>Three-Check</b><small>Three checks win</small></span></button>
+        <button class="more-card" data-mode="classic" data-variant="koth"><span class="more-glyph" aria-hidden="true">♔</span><span class="more-text"><b>King of the Hill</b><small>Reach the centre</small></span></button>
+        <button class="more-card" data-mode="classic" data-variant="dice"><span class="more-glyph" aria-hidden="true">⚄</span><span class="more-text"><b>Dice Chess</b><small>The die picks your piece</small></span></button>
+        <button class="more-card" data-mode="classic" data-variant="armageddon"><span class="more-glyph" aria-hidden="true">∞</span><span class="more-text"><b>Armageddon</b><small>Black has draw odds</small></span></button>
+        <button class="more-card" data-mode="classic" data-variant="duck"><span class="more-glyph" aria-hidden="true">🦆</span><span class="more-text"><b>Duck Chess</b><small>Move, then move the duck</small></span></button>
+        <button class="more-card" data-mode="handbrain"><span class="more-glyph" aria-hidden="true">✦</span><span class="more-text"><b>Hand &amp; Brain</b><small>One calls, one moves · 2 v 2</small></span></button>
+        <button class="more-card" data-mode="relay"><span class="more-glyph" aria-hidden="true">⇄</span><span class="more-text"><b>Relay</b><small>Teammates take turns · up to 8</small></span></button>
+        <button class="more-card" data-special="tourney"><span class="more-glyph" aria-hidden="true">★</span><span class="more-text"><b>Tournament Night</b><small>3–8 players · standings</small></span></button>
+        <button class="more-card" data-special="bughouse"><span class="more-glyph" aria-hidden="true">✕</span><span class="more-text"><b>Bughouse</b><small>Two boards · four players</small></span></button>
+      </div>
+    </section>
+
     <nav class="home-links">
       <button data-open="players"><i class="ic ic-users"></i>Players</button>
       <button data-open="archive"><i class="ic ic-scroll"></i>History</button>
@@ -129,6 +145,7 @@
       <div class="status">
         <span id="turnDot" class="dot"></span>
         <span id="statusText">—</span>
+        <span id="dieChip" class="die-chip hidden" aria-live="polite"></span>
       </div>
       <div class="bar-actions">
         <button class="icon-btn" id="gUndo" title="Undo (U)" aria-label="Undo"><i class="ic ic-undo"></i></button>
@@ -146,6 +163,7 @@
         </div>
       </div>
       <aside class="side">
+        <div id="variantBar" class="variant-bar hidden"></div>
         <div id="scoreboard" class="scoreboard"></div>
         <div class="moves-head">
           <h3>Moves</h3>
@@ -165,6 +183,40 @@
           <button class="chip hidden" id="gWhisper"><i class="ic ic-whisper"></i>Whisper</button>
         </div>
       </aside>
+    </div>
+  </main>
+
+  <!-- ============ TOURNAMENT NIGHT ============ -->
+  <main id="tourney" class="screen">
+    <header class="bar">
+      <button class="icon-btn" data-back aria-label="Back"><i class="ic ic-back"></i></button>
+      <h2>Tournament Night</h2>
+      <span></span>
+    </header>
+    <div id="tourneyBody" class="setup-body tourney-body"></div>
+  </main>
+
+  <!-- ============ BUGHOUSE ============ -->
+  <main id="bughouse" class="screen">
+    <header class="bar game-bar">
+      <button class="icon-btn" id="bhHome" aria-label="Leave"><i class="ic ic-back"></i></button>
+      <div class="status"><span class="dot bh-dot"></span><span id="bhStatus">Bughouse</span></div>
+      <div class="bar-actions">
+        <button class="icon-btn" id="bhPause" title="Pause clocks" aria-label="Pause clocks"><i class="ic ic-pause"></i></button>
+        <button class="chip danger" id="bhResign"><i class="ic ic-flag"></i>End</button>
+      </div>
+    </header>
+    <div class="bh-body">
+      <section class="bh-col" aria-label="Board A">
+        <div class="bh-tag top" data-seat="1"></div>
+        <div class="bh-board-wrap"><span class="bh-label">A</span><div id="bhBoard0" class="board bh-board" role="grid" aria-label="Board A"></div></div>
+        <div class="bh-tag bottom" data-seat="0"></div>
+      </section>
+      <section class="bh-col" aria-label="Board B">
+        <div class="bh-tag top" data-seat="2"></div>
+        <div class="bh-board-wrap"><span class="bh-label">B</span><div id="bhBoard1" class="board bh-board" role="grid" aria-label="Board B"></div></div>
+        <div class="bh-tag bottom" data-seat="3"></div>
+      </section>
     </div>
   </main>
 
@@ -201,12 +253,15 @@
   <script src="js/vendor/chess.js"></script>
   <script src="js/four.js"></script>
   <script src="js/classic.js"></script>
+  <script src="js/duck.js"></script>
+  <script src="js/tourney.js"></script>
   <script src="js/insight.js"></script>
   <script src="js/pieces.js"></script>
   <script src="js/motion.js"></script>
   <script src="js/sound.js"></script>
   <script src="js/store.js"></script>
   <script src="js/board.js"></script>
+  <script src="js/bughouse.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

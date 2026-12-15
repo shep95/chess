@@ -81,11 +81,31 @@ assert.ok(!/<script(?![^>]*\bsrc=)[^>]*>/i.test(html), 'no inline <script>');
 assert.ok(!/\son[a-z]+\s*=/i.test(html), 'no inline event handlers');
 assert.ok(!/\sstyle\s*=/i.test(html), 'no style attributes in index.html');
 assert.ok(!/<style/i.test(html), 'no <style> blocks');
-for (const f of ['js/app.js', 'js/board.js', 'js/insight.js']) {
+for (const f of ['js/app.js', 'js/board.js', 'js/insight.js', 'js/duck.js', 'js/tourney.js', 'js/bughouse.js', 'js/classic.js']) {
   const src = read(f);
   assert.ok(!/style="/.test(src), f + ': no style="" in generated markup');
   assert.ok(!/\beval\(|new Function\(/.test(src), f + ': no eval');
 }
+// New modes: allow-listed variant, roster and tournament fields; no prototype tricks.
+{
+  const su = sandbox.Store.sanitizeSetup({ mode: 'relay', variant: 'duck', roster: [['<b>x</b>', 'A', 'B', 'C', 'D', 'E'], 'nope'], tourney: '../../evil', tmatch: 'm1; drop' });
+  assert.strictEqual(su.variant, 'standard', 'variants only for classic');
+  assert.strictEqual(su.roster[0].length, 4, 'relay roster capped at 4');
+  assert.ok(su.roster[0].every((n) => !/[<>]/.test(n)));
+  assert.strictEqual(su.roster[1].length, 1);
+  assert.strictEqual(su.tourney, 'evil');
+  assert.strictEqual(su.tmatch, null);
+  const p2 = sandbox.Store.sanitizeSetup({ mode: '__proto__', variant: 'constructor', players: [{ ctrl: 'toString' }] });
+  assert.strictEqual(p2.mode, 'classic');
+  assert.strictEqual(p2.variant, 'standard');
+  assert.strictEqual(p2.players[0].ctrl, 'human');
+  const hb = sandbox.Store.sanitizeSetup({ mode: 'handbrain', roster: [['a'], ['b', 'c', 'd']] });
+  assert.strictEqual(hb.roster[0].length, 2, 'hand & brain needs two');
+  assert.strictEqual(hb.roster[1].length, 2);
+  const dk = sandbox.Store.sanitizeSetup({ mode: 'classic', variant: 'duck', fog: true });
+  assert.strictEqual(dk.fog, false, 'no fog in duck chess');
+}
+
 const vercel = JSON.parse(read('vercel.json'));
 const all = vercel.headers.find((h) => h.source === '/(.*)').headers;
 const csp = all.find((h) => h.key === 'Content-Security-Policy').value;
