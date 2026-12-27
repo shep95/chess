@@ -61,7 +61,14 @@
     { id: '5+0', label: '5 + 0' }, { id: '10+0', label: '10 + 0' }, { id: '15+10', label: '15 + 10' },
     { id: '30+0', label: '30 + 0' }, { id: 'custom', label: 'Custom' }
   ];
-  var CLASSIC_BOTS = [['bot1', 'Computer · Beginner'], ['bot2', 'Computer · Casual'], ['bot3', 'Computer · Club'], ['bot4', 'Computer · Master'], ['bot5', 'Computer · sharma aureon elion']];
+  // Saved games use bot1..bot5 for the original bots; newer ones are stored under their bot id.
+  var OLD_CTRL = { aurum1: 'bot1', aurum2: 'bot2', aurum3: 'bot3', aurum4: 'bot4', axrlen: 'bot5' };
+  var BOT_ID = {}, BOT_NAMES = {};
+  var CLASSIC_BOTS = window.AurumBots.LIST.map(function (b, i) {
+    var c = OLD_CTRL[b.id] || b.id;
+    BOT_ID[c] = b.id; BOT_NAMES[c] = b.name;
+    return [c, 'Computer ' + (i + 1) + ' · ' + b.name];
+  });
   var FOUR_BOTS = [['bot1', 'Bot · Easy'], ['bot2', 'Bot · Normal']];
   var BOARD_THEMES = [
     ['walnut', 'Walnut'], ['honey', 'Honey Gold'], ['mahogany', 'Mahogany'], ['ebony', 'Ebony & Gold'],
@@ -173,8 +180,8 @@
   }
 
   // Computer players in two-seat games are named after the bot, so it is clear who is who.
-  var BOT_NAMES = { bot1: 'Aurum Beginner', bot2: 'Aurum Casual', bot3: 'Aurum Club', bot4: 'Aurum Master', bot5: 'sharma aureon elion' };
-  var AUTO_NAME = /^(White|Black|Player.*|(Aurum )?Bot (White|Black)|(Aurum (Beginner|Casual|Club|Master)|sharma aureon elion|aureon\.axrlen)( (White|Black))?)$/;
+  var AUTO_NAME = new RegExp('^(White|Black|Player.*|(Aurum )?Bot (White|Black)|(aureon\\.axrlen|' +
+    window.AurumBots.LIST.map(function (b) { return b.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }).join('|') + ')( (White|Black))?)$');
   function nameBots(setup) {
     var m = MODES[setup.mode];
     if (m.four) return;
@@ -845,23 +852,42 @@
     if (app.axWorker && app.axBusy) { app.axWorker.terminate(); app.axWorker = null; app.axBusy = false; }
   }
 
-  // aureon.axrlen knows the standard rules only; other variants fall back to Master.
-  function axrlenPlays() {
+  // sharma aureon elion and Stockfish know the standard rules only; other variants fall back to Master.
+  function standardRules() {
     var v = variantOf();
     return !isFour() && (v === 'standard' || v === 'armageddon');
   }
-  function axrlenMove(done) {
+  // Ask sharma aureon elion or Stockfish for a move. With a game clock each budgets its own time.
+  function engineMove(bot, done) {
     var g = app.game, alg = function (p) { return 'abcdefgh'[p[0]] + (p[1] + 1); };
     var job = {
-      id: app.botToken, bot: 'axrlen', startFen: g.startFen, timeMs: 1500,
+      id: app.botToken, bot: bot, startFen: g.startFen, timeMs: 1500,
       moves: g.history.filter(function (h) { return !h.meta; }).map(function (h) { return alg(h.from) + alg(h.to) + (h.promo || ''); })
     };
     var seat = g.turn();
-    if (app.clocks) job.timeMs = Math.max(100, Math.min(1500, app.clocks[seat] / 30));
+    if (app.clocks) {
+      delete job.timeMs;
+      job.clockMs = app.clocks[seat]; job.incMs = 0;
+      job.clock = { w: Math.round(app.clocks[0]), b: Math.round(app.clocks[1]), inc: 0 };
+    }
     function finish(res) {
-      app.axBusy = false;
+      app.axBusy = app.sfBusy = false;
       var m = res && res.move;
       done(m ? { from: [m.charCodeAt(0) - 97, +m[1] - 1], to: [m.charCodeAt(2) - 97, +m[3] - 1], promo: m[4] || null } : g.bestMove(4));
+    }
+    if (bot.indexOf('sf-') === 0) {
+      function failed() { stopStockfish(); toast('Stockfish could not start; Aurum Master moved instead', 2500); finish(null); }
+      try {
+        if (!app.sfWorker) {
+          app.sfWorker = new Worker('js/vendor/stockfish/stockfish-19-lite-single.js');
+          app.sfWorker.onmessage = function (ev) { app.sf.line(ev.data); };
+          app.sf = window.UCI.create(function (line) { app.sfWorker.postMessage(line); });
+        }
+      } catch (e) { failed(); return; }
+      app.sfBusy = true;
+      app.sfWorker.onerror = failed;
+      app.sf.think(job, finish);
+      return;
     }
     function inline() { finish(window.AurumBots.create().think(job)); }
     try {
@@ -876,7 +902,8 @@
     cancelBot();
     var token = app.botToken;
     var seat = app.game.turn();
-    var level = parseInt(ctrl(seat).replace('bot', ''), 10) || 2;
+    var bot = BOT_ID[ctrl(seat)] || 'aurum2';
+    var level = +bot.replace('aurum', '') || 4; // the four-player games use bot1 and bot2
     setStatus(seatName(seat) + ' is thinking…', seat);
     app.botTimer = setTimeout(function () {
       if (token !== app.botToken || gameOver() || app.game.turn() !== seat || app.review !== null) return;
@@ -890,8 +917,9 @@
           commitMove(m.from, m.to, m.promo);
         }, wait);
       }
-      if (level === 5 && axrlenPlays()) axrlenMove(play);
-      else play(isFour() ? app.game.botMove(level) : app.game.bestMove(Math.min(level, 4)));
+      if (isFour()) play(app.game.botMove(level));
+      else if (bot.indexOf('aurum') !== 0 && standardRules()) engineMove(bot, play);
+      else play(app.game.bestMove(level));
     }, 60);
   }
 

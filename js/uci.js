@@ -7,7 +7,7 @@
   'use strict';
 
   // null = full strength; numbers are Stockfish's own UCI_Elo setting.
-  var LEVELS = { 'sf-max': null, 'sf-2600': 2600, 'sf-2000': 2000, 'sf-1600': 1600 };
+  var LEVELS = { 'sf-max': null, 'sf-2600': 2600, 'sf-2000': 2000, 'sf-1600': 1600, 'sf-1320': 1320 };
 
   function create(post) {
     var waiting = null;
