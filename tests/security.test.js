@@ -81,7 +81,7 @@ assert.ok(!/<script(?![^>]*\bsrc=)[^>]*>/i.test(html), 'no inline <script>');
 assert.ok(!/\son[a-z]+\s*=/i.test(html), 'no inline event handlers');
 assert.ok(!/\sstyle\s*=/i.test(html), 'no style attributes in index.html');
 assert.ok(!/<style/i.test(html), 'no <style> blocks');
-for (const f of ['js/app.js', 'js/board.js', 'js/insight.js', 'js/duck.js', 'js/tourney.js', 'js/bughouse.js', 'js/classic.js', 'js/aureon.axrlen.js', 'js/bots.js', 'js/arena.js', 'js/axrlen-worker.js']) {
+for (const f of ['js/app.js', 'js/board.js', 'js/insight.js', 'js/duck.js', 'js/tourney.js', 'js/bughouse.js', 'js/classic.js', 'js/aureon.axrlen.js', 'js/bots.js', 'js/arena.js', 'js/uci.js', 'js/flags.js', 'js/axrlen-worker.js']) {
   const src = read(f);
   assert.ok(!/style="/.test(src), f + ': no style="" in generated markup');
   assert.ok(!/\beval\(|new Function\(/.test(src), f + ': no eval');
@@ -107,6 +107,12 @@ for (const f of ['js/app.js', 'js/board.js', 'js/insight.js', 'js/duck.js', 'js/
 }
 
 const vercel = JSON.parse(read('vercel.json'));
+// WebAssembly may be compiled only by the bundled Stockfish worker, which must be the audited build.
+assert.deepStrictEqual(vercel.headers.filter((h) => JSON.stringify(h).includes('wasm-unsafe-eval')).map((h) => h.source), ['/js/vendor/stockfish/(.*)']);
+for (const [f, sha] of [['js', '2ecba87750dc4dbd47085c1975610980f0cedba87ebab2e47a91f43ba5c3404c'], ['wasm', 'ee4f115bdb2d32cadf96cada104a05b5ec257d7ad6f57582190b49bc71f096de']]) {
+  const file = 'js/vendor/stockfish/stockfish-19-lite-single.' + f;
+  assert.strictEqual(crypto.createHash('sha256').update(fs.readFileSync(path.join(root, file))).digest('hex'), sha, file + ' changed: re-audit it');
+}
 const all = vercel.headers.find((h) => h.source === '/(.*)').headers;
 const csp = all.find((h) => h.key === 'Content-Security-Policy').value;
 assert.ok(!/unsafe-inline|unsafe-eval/.test(csp), 'CSP has no unsafe-*');

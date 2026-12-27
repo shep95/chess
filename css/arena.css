@@ -20,3 +20,11 @@ body.arena-page { overflow: auto; height: auto; min-height: 100vh; }
 .path.red { border-color: #e0453a; }
 .arena-moves { max-height: 130px; overflow: auto; margin: 0; font-size: 13px; }
 @media (max-width: 800px) { .arena { grid-template-columns: 1fr; } .board-holder { width: 100%; } }
+
+.pick-flags { min-height: 18px; margin-top: 4px; }
+.pick-flags img.flag { height: 16px; }
+.odds { display: grid; grid-template-columns: 62px 1fr 42px; gap: 8px; align-items: center; padding: 3px 6px; border-radius: 6px; color: var(--text); }
+.odds progress { width: 100%; height: 8px; accent-color: #c8901f; }
+.odds b { text-align: right; }
+.odds.hit { background: rgba(200,144,31,.25); outline: 1px solid #c8901f; }
+.predict p { margin: 4px 0; }

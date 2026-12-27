@@ -7,6 +7,6 @@ importScripts('vendor/chess.js', 'classic.js', 'aureon.axrlen.js', 'bots.js');
 var runner = self.AurumBots.create();
 self.onmessage = function (e) {
   var job = e.data;
-  try { self.postMessage({ id: job.id, result: runner.think(job) }); }
+  try { self.postMessage({ id: job.id, result: job.predict ? runner.predict(job) : runner.think(job) }); }
   catch (err) { self.postMessage({ id: job.id, error: String(err && err.message || err) }); }
 };

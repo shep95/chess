@@ -61,7 +61,7 @@
     { id: '5+0', label: '5 + 0' }, { id: '10+0', label: '10 + 0' }, { id: '15+10', label: '15 + 10' },
     { id: '30+0', label: '30 + 0' }, { id: 'custom', label: 'Custom' }
   ];
-  var CLASSIC_BOTS = [['bot1', 'Computer · Beginner'], ['bot2', 'Computer · Casual'], ['bot3', 'Computer · Club'], ['bot4', 'Computer · Master'], ['bot5', 'Computer · aureon.axrlen']];
+  var CLASSIC_BOTS = [['bot1', 'Computer · Beginner'], ['bot2', 'Computer · Casual'], ['bot3', 'Computer · Club'], ['bot4', 'Computer · Master'], ['bot5', 'Computer · sharma aureon elion']];
   var FOUR_BOTS = [['bot1', 'Bot · Easy'], ['bot2', 'Bot · Normal']];
   var BOARD_THEMES = [
     ['walnut', 'Walnut'], ['honey', 'Honey Gold'], ['mahogany', 'Mahogany'], ['ebony', 'Ebony & Gold'],
@@ -173,8 +173,8 @@
   }
 
   // Computer players in two-seat games are named after the bot, so it is clear who is who.
-  var BOT_NAMES = { bot1: 'Aurum Beginner', bot2: 'Aurum Casual', bot3: 'Aurum Club', bot4: 'Aurum Master', bot5: 'aureon.axrlen' };
-  var AUTO_NAME = /^(White|Black|Player.*|(Aurum )?Bot (White|Black)|(Aurum (Beginner|Casual|Club|Master)|aureon\.axrlen)( (White|Black))?)$/;
+  var BOT_NAMES = { bot1: 'Aurum Beginner', bot2: 'Aurum Casual', bot3: 'Aurum Club', bot4: 'Aurum Master', bot5: 'sharma aureon elion' };
+  var AUTO_NAME = /^(White|Black|Player.*|(Aurum )?Bot (White|Black)|(Aurum (Beginner|Casual|Club|Master)|sharma aureon elion|aureon\.axrlen)( (White|Black))?)$/;
   function nameBots(setup) {
     var m = MODES[setup.mode];
     if (m.four) return;
@@ -1348,7 +1348,7 @@
       var out = isFour() && !g.state.alive[s];
       if (out) tag.classList.add('out');
       var who = '<div class="who"><span class="swatch-dot" data-bg="' + seatColor(s) + '"></span><span class="nm">' +
-        esc(seatName(s)) + (isTeamMode() && isHuman(s) && s === turn && !over ? ' <small>· ' + esc(actorName(s)) + '</small>' : '') +
+        Flags.html(seatName(s)) + esc(seatName(s)) + (isTeamMode() && isHuman(s) && s === turn && !over ? ' <small>· ' + esc(actorName(s)) + '</small>' : '') +
         (isHuman(s) ? '' : '<i class="ic ic-bot" title="Computer"></i>') + '</span></div>';
       var meta = '';
       if (isFour()) {
@@ -1386,7 +1386,7 @@
       var right = app.setup.mode === 'ffa' ? g.state.score[s] : (s % 2 ? 'Moon' : 'Sun');
       sb.appendChild(h('div', { class: 'score-row' + (out ? ' out' : '') },
         '<span class="swatch-dot sm" data-bg="' + seatColor(s) + '"></span>' +
-        '<span>' + esc(seatName(s)) + (out ? ' · ' + esc(outLabel(g.state.out[s])) : '') + '</span><b>' + right + '</b>'));
+        '<span>' + Flags.html(seatName(s)) + esc(seatName(s)) + (out ? ' · ' + esc(outLabel(g.state.out[s])) : '') + '</span><b>' + right + '</b>'));
     }
   }
 

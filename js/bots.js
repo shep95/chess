@@ -9,8 +9,12 @@
   var Classic = root.ClassicGame || (typeof require !== 'undefined' ? require('./classic.js') : null);
 
   var LIST = [
-    { id: 'axrlen', name: 'aureon.axrlen' },
-    { id: 'axrlen-style', name: 'axrlen, archetype-weighted' },
+    { id: 'axrlen', name: 'sharma aureon elion' },
+    { id: 'axrlen-style', name: 'sharma aureon elion, archetype-weighted' },
+    { id: 'sf-max', name: 'Stockfish 19' },
+    { id: 'sf-2600', name: 'Stockfish 19 (set to 2600)' },
+    { id: 'sf-2000', name: 'Stockfish 19 (set to 2000)' },
+    { id: 'sf-1600', name: 'Stockfish 19 (set to 1600)' },
     { id: 'aurum4', name: 'Aurum Master' },
     { id: 'aurum3', name: 'Aurum Club' },
     { id: 'aurum2', name: 'Aurum Casual' },
@@ -23,6 +27,10 @@
   function create() {
     var engines = {};
     return {
+      predict: function (job) {
+        var e = engines.predict || (engines.predict = new Axrlen.Engine({}));
+        return e.predict({ fen: job.startFen, moves: job.moves, timeMs: job.timeMs });
+      },
       think: function (job) {
         if (job.bot === 'axrlen' || job.bot === 'axrlen-style') {
           var e = engines[job.bot] || (engines[job.bot] = new Axrlen.Engine({ archetype: job.bot === 'axrlen-style' }));

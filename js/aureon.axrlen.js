@@ -587,6 +587,58 @@
     return result;
   };
 
+  /*
+   * How likely each reply of the side to move is, as axrlen reads it: every legal
+   * move is searched to the same depth and the scores are turned into weights.
+   * These are axrlen's estimates, not anything the opponent reports.
+   * opts: { fen, moves, timeMs, depth } -> { depth, moves: [{ move, score, p }] }
+   */
+  Engine.prototype.predict = function (opts) {
+    opts = opts || {};
+    var pos = this.pos = new Position(opts.fen || START);
+    (opts.moves || []).forEach(function (t) {
+      var m = pos.parse(t);
+      if (!m) throw new Error('illegal move in history: ' + t);
+      pos.make(m);
+    });
+    var legal = pos.legalMoves();
+    if (!legal.length) return null;
+    this.weights = NEUTRAL;
+    this.reset();
+    this.killers = [];
+    this.nodes = 0;
+    this.stop = false;
+    this.nodeLimit = Infinity;
+    this.deadline = Date.now() + (opts.timeMs || 400);
+    var done = null, reached = 0, d, i;
+    for (d = 1; d <= (opts.depth || 6) && !this.stop; d++) {
+      var row = [];
+      for (i = 0; i < legal.length; i++) {
+        pos.make(legal[i]);
+        var s = -this.search(d - 1, -INF, INF, 1, true);
+        pos.unmake();
+        if (this.stop) break;
+        row.push({ move: uci(legal[i]), score: s });
+      }
+      // only a depth at which every move was searched is comparable
+      if (row.length === legal.length) { done = row; reached = d; }
+    }
+    if (!done) done = legal.map(function (m) { return { move: uci(m), score: 0 }; });
+    return { depth: reached, moves: weigh(done, PREDICT_T) };
+  };
+
+  function weigh(row, t) {
+    var top = -Infinity, sum = 0;
+    row.forEach(function (e) { top = Math.max(top, e.score); });
+    var out = row.map(function (e) {
+      var w = Math.exp((e.score - top) / t);
+      sum += w;
+      return { move: e.move, score: e.score, w: w };
+    });
+    return out.map(function (e) { return { move: e.move, score: e.score, p: e.w / sum }; })
+      .sort(function (a, b) { return b.p - a.p; });
+  }
+
   // Golden brown, white and red: the chosen move and the next two candidates.
   Engine.prototype.paths = function (legal, best, score, depth, budget) {
     var pos = this.pos, others = [], i;
@@ -627,7 +679,9 @@
     };
   };
 
-  var api = { Engine: Engine, Position: Position, evaluate: evaluate, uci: uci, ARCHETYPES: ARCHETYPES, START: START, MATE_IN: MATE_IN };
+  var PREDICT_T = 55; // centipawns; between the best fits against Stockfish 2000 (75) and full (35), see tools/calibrate.js
+
+  var api = { weigh: weigh, Engine: Engine, Position: Position, evaluate: evaluate, uci: uci, ARCHETYPES: ARCHETYPES, START: START, MATE_IN: MATE_IN };
   root.AureonAxrlen = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

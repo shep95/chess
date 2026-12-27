@@ -986,3 +986,6 @@ body.calm::after { animation: none; }
 /* setup rows: the name field always gets the room, the controller menu shares the rest */
 .seat { grid-template-columns: 44px minmax(0, 1fr) minmax(92px, 38%); }
 .seat select { width: 100%; min-width: 0; text-overflow: ellipsis; }
+
+/* flags beside bot names */
+img.flag { height: .95em; width: auto; margin-right: 5px; vertical-align: -.1em; border-radius: 2px; outline: 1px solid rgba(255,255,255,.25); }
