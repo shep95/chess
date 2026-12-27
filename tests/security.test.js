@@ -81,7 +81,7 @@ assert.ok(!/<script(?![^>]*\bsrc=)[^>]*>/i.test(html), 'no inline <script>');
 assert.ok(!/\son[a-z]+\s*=/i.test(html), 'no inline event handlers');
 assert.ok(!/\sstyle\s*=/i.test(html), 'no style attributes in index.html');
 assert.ok(!/<style/i.test(html), 'no <style> blocks');
-for (const f of ['js/app.js', 'js/board.js', 'js/insight.js', 'js/duck.js', 'js/tourney.js', 'js/bughouse.js', 'js/classic.js']) {
+for (const f of ['js/app.js', 'js/board.js', 'js/insight.js', 'js/duck.js', 'js/tourney.js', 'js/bughouse.js', 'js/classic.js', 'js/aureon.axrlen.js', 'js/bots.js', 'js/arena.js', 'js/axrlen-worker.js']) {
   const src = read(f);
   assert.ok(!/style="/.test(src), f + ': no style="" in generated markup');
   assert.ok(!/\beval\(|new Function\(/.test(src), f + ': no eval');

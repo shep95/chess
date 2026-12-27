@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Bot Arena · Aurum Chess</title>
+  <link rel="icon" href="icons/icon.svg">
+  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/arena.css">
+</head>
+<body class="theme-walnut arena-page">
+  <header class="bar">
+    <a class="icon-btn" href="index.html" aria-label="Back to the game"><i class="ic ic-back"></i></a>
+    <h2>Bot Arena</h2>
+    <span class="bar-space"></span>
+  </header>
+  <div class="arena">
+    <section class="arena-board">
+      <div class="name-row"><b id="blackName">Black</b></div>
+      <div class="board-holder"><div id="board" class="board" role="grid" aria-label="Chess board"></div></div>
+      <div class="name-row"><b id="whiteName">White</b></div>
+      <p id="status" class="muted" role="status">Pick two bots and press start.</p>
+    </section>
+    <aside class="arena-side">
+      <section class="panel">
+        <h3>Match</h3>
+        <div class="field"><label>Bot A <select id="botA"></select></label></div>
+        <div class="field"><label>Bot B <select id="botB"></select></label></div>
+        <div class="field"><label>Thinking time per move <select id="time">
+          <option value="200">0.2 seconds</option><option value="700" selected>0.7 seconds</option>
+          <option value="2000">2 seconds</option><option value="5000">5 seconds</option></select></label></div>
+        <div class="field"><label>Games <select id="games"><option>2</option><option selected>10</option><option>20</option><option>50</option></select></label></div>
+        <div class="row-actions"><button class="primary" id="start">Start match</button><button class="chip" id="pause" disabled>Pause</button><button class="chip" id="stop" disabled>Stop</button></div>
+      </section>
+      <section class="panel">
+        <h3>Score</h3>
+        <p id="score" class="score">–</p>
+        <p id="record" class="muted small"></p>
+      </section>
+      <section class="panel">
+        <h3>axrlen reading</h3>
+        <div id="reading" class="reading muted">The reading appears when aureon.axrlen moves.</div>
+      </section>
+      <section class="panel">
+        <h3>Moves</h3>
+        <p id="moves" class="arena-moves muted"></p>
+      </section>
+    </aside>
+  </div>
+  <script src="js/vendor/chess.js"></script>
+  <script src="js/classic.js"></script>
+  <script src="js/aureon.axrlen.js"></script>
+  <script src="js/bots.js"></script>
+  <script src="js/pieces.js"></script>
+  <script src="js/board.js"></script>
+  <script src="js/arena.js"></script>
+</body>
+</html>
