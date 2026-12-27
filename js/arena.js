@@ -121,7 +121,7 @@
       }
     } catch (e) { fail(); return; } // needs to be served over http, not opened as a file
     sfWorker.onerror = fail;
-    sfTimer = setTimeout(fail, job.timeMs + 20000);
+    sfTimer = setTimeout(fail, job.clock ? Math.max(job.clock.w, job.clock.b) + 20000 : job.timeMs + 20000);
     sf.think(job, function (res) { clearTimeout(sfTimer); done(res); });
   }
 
@@ -167,6 +167,19 @@
       ' after ' + m.played + ' of ' + m.total + ' games';
   }
 
+  function mmss(ms) {
+    var s = Math.max(0, ms) / 1000;
+    return s < 20 ? s.toFixed(1) + 's' : Math.floor(s / 60) + ':' + ('0' + Math.floor(s % 60)).slice(-2);
+  }
+  function nameRows(spent) {
+    var m = match;
+    [['whiteName', '○ White: ', m.aWhite, 0], ['blackName', '● Black: ', !m.aWhite, 1]].forEach(function (r) {
+      var node = named($(r[0]), r[1] + label(r[2]), label(r[2]));
+      if (m.clock) node.appendChild(el('span', mmss(m.left[r[3]]), 'clock'));
+      if (spent && spent.side === r[3]) node.appendChild(el('span', 'took ' + (spent.ms / 1000).toFixed(1) + 's', 'took'));
+    });
+  }
+
   function newGame() {
     var m = match, n = m.played;
     m.chess = new ChessJS.Chess();
@@ -176,8 +189,8 @@
       m.chess.move({ from: mv.slice(0, 2), to: mv.slice(2, 4) });
       m.moves.push(mv);
     });
-    named($('whiteName'), '○ White: ' + label(m.aWhite), label(m.aWhite));
-    named($('blackName'), '● Black: ' + label(!m.aWhite), label(!m.aWhite));
+    m.left = m.clock ? [m.clock.base, m.clock.base] : null;
+    nameRows();
     $('moves').textContent = m.chess.history().join(' ');
     board.setup(8, 0, function () { return true; });
     draw(m.chess, null);
@@ -203,11 +216,25 @@
     $('blackName').classList.toggle('turn', m.chess.turn() === 'b');
     $('status').textContent = 'Game ' + (m.played + 1) + ': ' + label(turnA) + ' is thinking…';
     predictFor(m, id, turnA, function (prediction) {
-      ask({ id: id, bot: bot, moves: m.moves.slice(), timeMs: m.time, paths: bot.indexOf('axrlen') === 0 }, function (res) {
+      var side = m.chess.turn() === 'w' ? 0 : 1, job = { id: id, bot: bot, moves: m.moves.slice(), timeMs: m.time, paths: bot.indexOf('axrlen') === 0 };
+      if (m.clock) {
+        delete job.timeMs;
+        job.clockMs = m.left[side]; job.incMs = m.clock.inc;
+        job.clock = { w: Math.round(m.left[0]), b: Math.round(m.left[1]), inc: m.clock.inc };
+      }
+      var asked = Date.now();
+      ask(job, function (res) {
         if (match !== m || id !== jobId) return;
         m.thinking = false;
         if (!res) { $('status').textContent = 'Match stopped: ' + label(turnA) + ' failed to move.'; end(); return; }
         m.chess.move({ from: res.move.slice(0, 2), to: res.move.slice(2, 4), promotion: res.move[4] });
+        var ms = Date.now() - asked;
+        if (m.clock) {
+          m.left[side] -= ms;
+          if (m.left[side] < 0) { nameRows({ side: side, ms: ms }); finish({ winner: side === 0 ? 'b' : 'w', why: 'time' }); return; }
+          m.left[side] += m.clock.inc;
+        }
+        nameRows({ side: side, ms: ms });
         if (prediction) markPlayed(prediction, res.move);
         m.moves.push(res.move);
         draw(m.chess, res.move);
@@ -242,8 +269,12 @@
     $('pause').textContent = 'Pause';
   }
 
+  function clockOf(v) {
+    var c = /^clock:(\d+)\+(\d+)$/.exec(v);
+    return c ? { base: c[1] * 1000, inc: c[2] * 1000 } : null;
+  }
   $('start').addEventListener('click', function () {
-    match = { a: $('botA').value, b: $('botB').value, time: +$('time').value, total: +$('games').value, played: 0, points: [0, 0], wins: 0, draws: 0, losses: 0, called: 0, top1: 0, top3: 0, paused: false };
+    match = { a: $('botA').value, b: $('botB').value, time: +$('time').value || 0, clock: clockOf($('time').value), total: +$('games').value, played: 0, points: [0, 0], wins: 0, draws: 0, losses: 0, called: 0, top1: 0, top3: 0, paused: false };
     $('start').disabled = true; $('pause').disabled = false; $('stop').disabled = false;
     scoreText();
     newGame();

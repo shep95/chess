@@ -34,7 +34,7 @@
       think: function (job) {
         if (job.bot === 'axrlen' || job.bot === 'axrlen-style') {
           var e = engines[job.bot] || (engines[job.bot] = new Axrlen.Engine({ archetype: job.bot === 'axrlen-style' }));
-          return e.think({ fen: job.startFen, moves: job.moves, timeMs: job.paths && job.timeMs ? job.timeMs * 0.8 : job.timeMs, nodes: job.nodes, paths: job.paths });
+          return e.think({ clockMs: job.clockMs, incMs: job.incMs, fen: job.startFen, moves: job.moves, timeMs: job.paths && job.timeMs ? job.timeMs * 0.8 : job.timeMs, nodes: job.nodes, paths: job.paths });
         }
         var level = +String(job.bot).replace('aurum', '') || 2;
         var g = new Classic({ startFen: job.startFen });

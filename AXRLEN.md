@@ -53,6 +53,9 @@ Stockfish 19 (lite, single-threaded), 500 ms a move in Node, 10 games each, `too
 - full strength: axrlen 0 wins, 0 draws, 10 losses
 - set to 2000: axrlen 7 wins, 0 draws, 3 losses
 
+With each side budgeting its own clock (30 s + 0.3 s, 4 games each): 4-0 against
+Stockfish set to 2000, 0-4 against full strength. Four games is a small sample.
+
 ## Opponent predictions
 
 The arena weighs every reply with a shallow search. Measured with `tools/calibrate.js`:

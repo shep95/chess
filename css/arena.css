@@ -28,3 +28,5 @@ body.arena-page { overflow: auto; height: auto; min-height: 100vh; }
 .odds b { text-align: right; }
 .odds.hit { background: rgba(200,144,31,.25); outline: 1px solid #c8901f; }
 .predict p { margin: 4px 0; }
+.clock { margin-left: 10px; font-variant-numeric: tabular-nums; }
+.took { margin-left: 8px; font-weight: 400; color: var(--muted); font-size: 13px; }

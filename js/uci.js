@@ -20,7 +20,9 @@
         if (elo) post('setoption name UCI_Elo value ' + elo);
         post('position ' + (job.startFen ? 'fen ' + job.startFen : 'startpos') +
           (job.moves && job.moves.length ? ' moves ' + job.moves.join(' ') : ''));
-        post('go movetime ' + Math.max(50, job.timeMs || 500));
+        // with a clock the engine manages its own time; otherwise it gets a fixed time per move
+        post(job.clock ? 'go wtime ' + job.clock.w + ' btime ' + job.clock.b + ' winc ' + job.clock.inc + ' binc ' + job.clock.inc
+          : 'go movetime ' + Math.max(50, job.timeMs || 500));
       },
       line: function (text) {
         var m = /^bestmove\s+([a-h][1-8][a-h][1-8][qrbn]?)/.exec(String(text));

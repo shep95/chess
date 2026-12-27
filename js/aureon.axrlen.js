@@ -540,6 +540,7 @@
 
   /*
    * opts: { fen, moves: ['e2e4', ...], timeMs, depth, nodes, paths: true }
+   * or { clockMs, incMs } instead of timeMs, and it budgets the move itself.
    * Returns { move, score, depth, nodes, pv, reading, paths } or null if no legal move.
    */
   Engine.prototype.think = function (opts) {
@@ -558,8 +559,14 @@
     this.killers = [];
     this.nodes = 0;
     this.stop = false;
-    var started = Date.now(), time = opts.timeMs || 1000;
+    var started = Date.now(), time = opts.timeMs || 1000, soft = 0, steady = 0, last = 0;
     this.deadline = started + time;
+    if (opts.clockMs != null) {
+      // a thirtieth of what is left plus most of the increment, never near the whole clock
+      soft = Math.max(20, Math.min(opts.clockMs / 8, opts.clockMs / 30 + (opts.incMs || 0) * 0.7));
+      time = soft;
+      this.deadline = started + Math.max(20, Math.min(opts.clockMs / 5, soft * 3));
+    }
     this.nodeLimit = opts.nodes || Infinity;
 
     var best = legal[0], score = 0, reached = 0, d;
@@ -575,10 +582,15 @@
       }
       // a partly searched iteration still counts if it found a better move above the window floor
       if (this.stop) { if (this.rootMove && d > 1 && lo === -INF) best = this.rootMove; break; }
+      var drop = d > 1 ? score - s : 0;
       score = s; reached = d;
       if (this.rootMove) best = this.rootMove;
       if (legal.length === 1 || Math.abs(score) > MATE_IN) break;
-      if (!opts.depth && !opts.nodes && Date.now() - started > time * 0.55) break;
+      steady = best === last ? steady + 1 : 0;
+      last = best;
+      // spend longer when the choice is still changing or the score has fallen, less when settled
+      var want = !soft ? 1 : drop > 30 ? 1.8 : steady === 0 ? 1.4 : steady >= 4 ? 0.5 : 1;
+      if (!opts.depth && !opts.nodes && Date.now() - started > time * want * 0.55) break;
     }
     var pv = this.line(best, 3);
     var result = { move: uci(best), score: score, depth: reached, nodes: this.nodes, pv: pv, ms: Date.now() - started };
