@@ -6,6 +6,7 @@ Players pass the phone, tablet or laptop around. No accounts, servers or interne
 | Mode | Players | Board |
 |---|---|---|
 | **Classic** | 1 v 1 (humans or vs computer) | 8×8 |
+| **Bot Arena** | bot v bot, including [aureon.axrlen](AXRLEN.md) | 8×8 |
 | **Four Kingdoms** | 4-player free-for-all, scored by points or last king standing | 14×14 cross |
 | **Alliance** | 2 v 2 teams, partners sit opposite (Red + Yellow vs Blue + Green) | 14×14 cross |
 

@@ -61,7 +61,7 @@
     { id: '5+0', label: '5 + 0' }, { id: '10+0', label: '10 + 0' }, { id: '15+10', label: '15 + 10' },
     { id: '30+0', label: '30 + 0' }, { id: 'custom', label: 'Custom' }
   ];
-  var CLASSIC_BOTS = [['bot1', 'Computer · Beginner'], ['bot2', 'Computer · Casual'], ['bot3', 'Computer · Club'], ['bot4', 'Computer · Master']];
+  var CLASSIC_BOTS = [['bot1', 'Computer · Beginner'], ['bot2', 'Computer · Casual'], ['bot3', 'Computer · Club'], ['bot4', 'Computer · Master'], ['bot5', 'Computer · aureon.axrlen']];
   var FOUR_BOTS = [['bot1', 'Bot · Easy'], ['bot2', 'Bot · Normal']];
   var BOARD_THEMES = [
     ['walnut', 'Walnut'], ['honey', 'Honey Gold'], ['mahogany', 'Mahogany'], ['ebony', 'Ebony & Gold'],
@@ -827,7 +827,38 @@
   }
 
   /* ---------------- bots ---------------- */
-  function cancelBot() { app.botToken++; clearTimeout(app.botTimer); }
+  function cancelBot() {
+    app.botToken++; clearTimeout(app.botTimer);
+    if (app.axWorker && app.axBusy) { app.axWorker.terminate(); app.axWorker = null; app.axBusy = false; }
+  }
+
+  // aureon.axrlen knows the standard rules only; other variants fall back to Master.
+  function axrlenPlays() {
+    var v = variantOf();
+    return !isFour() && (v === 'standard' || v === 'armageddon');
+  }
+  function axrlenMove(done) {
+    var g = app.game, alg = function (p) { return 'abcdefgh'[p[0]] + (p[1] + 1); };
+    var job = {
+      id: app.botToken, bot: 'axrlen', startFen: g.startFen, timeMs: 1500,
+      moves: g.history.filter(function (h) { return !h.meta; }).map(function (h) { return alg(h.from) + alg(h.to) + (h.promo || ''); })
+    };
+    var seat = g.turn();
+    if (app.clocks) job.timeMs = Math.max(100, Math.min(1500, app.clocks[seat] / 30));
+    function finish(res) {
+      app.axBusy = false;
+      var m = res && res.move;
+      done(m ? { from: [m.charCodeAt(0) - 97, +m[1] - 1], to: [m.charCodeAt(2) - 97, +m[3] - 1], promo: m[4] || null } : g.bestMove(4));
+    }
+    function inline() { finish(window.AurumBots.create().think(job)); }
+    try {
+      if (!app.axWorker) app.axWorker = new Worker('js/axrlen-worker.js');
+    } catch (e) { inline(); return; } // opened from a file: no workers
+    app.axBusy = true;
+    app.axWorker.onmessage = function (ev) { if (ev.data.id === job.id) finish(ev.data.result); };
+    app.axWorker.onerror = function () { app.axWorker = null; inline(); };
+    app.axWorker.postMessage(job);
+  }
   function scheduleBot() {
     cancelBot();
     var token = app.botToken;
@@ -838,13 +869,16 @@
       if (token !== app.botToken || gameOver() || app.game.turn() !== seat || app.review !== null) return;
       if (app.passOpen || isOverlayOpen()) { scheduleBot(); return; }
       var t0 = Date.now();
-      var m = isFour() ? app.game.botMove(level) : app.game.bestMove(level);
-      var wait = Math.max(0, (isFour() ? 380 : 450) - (Date.now() - t0));
-      setTimeout(function () {
-        if (token !== app.botToken || !m || gameOver()) return;
-        app.botDuck = m.duck || null;
-        commitMove(m.from, m.to, m.promo);
-      }, wait);
+      function play(m) {
+        var wait = Math.max(0, (isFour() ? 380 : 450) - (Date.now() - t0));
+        setTimeout(function () {
+          if (token !== app.botToken || !m || gameOver()) return;
+          app.botDuck = m.duck || null;
+          commitMove(m.from, m.to, m.promo);
+        }, wait);
+      }
+      if (level === 5 && axrlenPlays()) axrlenMove(play);
+      else play(isFour() ? app.game.botMove(level) : app.game.bestMove(Math.min(level, 4)));
     }, 60);
   }
 
@@ -2050,7 +2084,7 @@
       });
     });
     $$('[data-back]').forEach(function (b) { b.addEventListener('click', function () { show('home'); }); });
-    $$('.more-card').forEach(function (b) {
+    $$('button.more-card').forEach(function (b) {
       b.addEventListener('click', function () {
         Sound.unlock(); Sound.play('click');
         if (b.dataset.special === 'tourney') openTourney();

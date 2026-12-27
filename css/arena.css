@@ -1,0 +1,21 @@
+a.more-card { text-decoration: none; color: inherit; }
+body.arena-page { overflow: auto; height: auto; min-height: 100vh; }
+.arena-page .bar a { text-decoration: none; }
+.bar-space { width: 40px; }
+.arena { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 14px; padding: 0 14px 20px; max-width: 1100px; margin: 0 auto; position: relative; z-index: 1; }
+.arena-board { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.board-holder { width: min(100%, calc(100vh - 190px)); min-width: 260px; }
+.name-row { color: var(--gold-hi); }
+.arena-side { display: flex; flex-direction: column; gap: 12px; }
+.arena-side select { display: block; width: 100%; margin-top: 4px; background: rgba(0,0,0,.25); border: 1px solid var(--line); border-radius: 10px; padding: 8px; }
+.arena-side .field { display: block; }
+.arena-side .row-actions { display: flex; gap: 8px; margin-top: 10px; }
+.score { font-size: 24px; margin: 0; color: var(--gold-hi); }
+.small { font-size: 13px; margin: 6px 0 0; }
+.reading p { margin: 0 0 6px; }
+.path { border-left: 4px solid; border-radius: 6px; padding: 4px 8px; margin: 4px 0; background: rgba(0,0,0,.2); color: var(--text); }
+.path.golden { border-color: #c8901f; }
+.path.white { border-color: #ffffff; }
+.path.red { border-color: #e0453a; }
+.arena-moves { max-height: 130px; overflow: auto; margin: 0; font-size: 13px; }
+@media (max-width: 800px) { .arena { grid-template-columns: 1fr; } .board-holder { width: 100%; } }
