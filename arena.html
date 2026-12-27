@@ -24,13 +24,18 @@
     <aside class="arena-side">
       <section class="panel">
         <h3>Match</h3>
-        <div class="field"><label>Bot A <select id="botA"></select></label></div>
-        <div class="field"><label>Bot B <select id="botB"></select></label></div>
-        <div class="field"><label>Thinking time per move <select id="time">
-          <option value="200">0.2 seconds</option><option value="700" selected>0.7 seconds</option>
-          <option value="2000">2 seconds</option><option value="5000">5 seconds</option></select></label></div>
+        <div class="field"><label>Bot A <select id="botA"></select></label><div id="flagsA" class="pick-flags"></div></div>
+        <div class="field"><label>Bot B <select id="botB"></select></label><div id="flagsB" class="pick-flags"></div></div>
+        <div class="field"><label>Thinking time <select id="time">
+          <option value="clock:60+1" selected>bots decide (1 min + 1 s clock)</option><option value="clock:180+2">bots decide (3 min + 2 s clock)</option>
+          <option value="clock:600+5">bots decide (10 min + 5 s clock)</option><option value="700">fixed 0.7 s a move</option>
+          <option value="2000">fixed 2 s a move</option></select></label></div>
         <div class="field"><label>Games <select id="games"><option>2</option><option selected>10</option><option>20</option><option>50</option></select></label></div>
         <div class="row-actions"><button class="primary" id="start">Start match</button><button class="chip" id="pause" disabled>Pause</button><button class="chip" id="stop" disabled>Stop</button></div>
+      </section>
+      <section class="panel predict">
+        <h3>Opponent's next move</h3>
+        <div id="predict" class="muted small">Weights appear while the opponent of sharma aureon elion is to move.</div>
       </section>
       <section class="panel">
         <h3>Score</h3>
@@ -38,19 +43,22 @@
         <p id="record" class="muted small"></p>
       </section>
       <section class="panel">
-        <h3>axrlen reading</h3>
-        <div id="reading" class="reading muted">The reading appears when aureon.axrlen moves.</div>
+        <h3>sharma aureon elion reading</h3>
+        <div id="reading" class="reading muted">The reading appears when sharma aureon elion moves.</div>
       </section>
       <section class="panel">
         <h3>Moves</h3>
         <p id="moves" class="arena-moves muted"></p>
       </section>
+      <p class="muted small">Stockfish 19 is free software under the <a href="js/vendor/stockfish/Copying.txt">GPL-3.0</a>. <a href="https://github.com/nmrugg/stockfish.js" target="_blank" rel="noopener noreferrer">Source code</a>.</p>
     </aside>
   </div>
   <script src="js/vendor/chess.js"></script>
   <script src="js/classic.js"></script>
   <script src="js/aureon.axrlen.js"></script>
+  <script src="js/flags.js"></script>
   <script src="js/bots.js"></script>
+  <script src="js/uci.js"></script>
   <script src="js/pieces.js"></script>
   <script src="js/board.js"></script>
   <script src="js/arena.js"></script>

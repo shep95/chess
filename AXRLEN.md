@@ -46,6 +46,22 @@ Node, two CPU cores, each game pair from a fixed opening with colours swapped.
   Master stops at a fixed depth of 5.
 - The default (unweighted) engine versus Aurum Master, 500 ms a move: 20 wins, 0 draws, 0 losses in 20 games.
 
+## Against Stockfish
+
+Stockfish 19 (lite, single-threaded), 500 ms a move in Node, 10 games each, `tools/vs-stockfish.js`:
+
+- full strength: axrlen 0 wins, 0 draws, 10 losses
+- set to 2000: axrlen 7 wins, 0 draws, 3 losses
+
+With each side budgeting its own clock (30 s + 0.3 s, 4 games each): 4-0 against
+Stockfish set to 2000, 0-4 against full strength. Four games is a small sample.
+
+## Opponent predictions
+
+The arena weighs every reply with a shallow search. Measured with `tools/calibrate.js`:
+first pick matched Stockfish's move 31% of the time (set to 2000, 147 positions) and 45%
+(full strength, 163 positions); it was in the top three 56% and 68% of the time.
+
 ## What it is not
 
 It is not the strongest chess engine in existence. Stockfish is far stronger. No rating has been

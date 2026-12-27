@@ -540,6 +540,7 @@
 
   /*
    * opts: { fen, moves: ['e2e4', ...], timeMs, depth, nodes, paths: true }
+   * or { clockMs, incMs } instead of timeMs, and it budgets the move itself.
    * Returns { move, score, depth, nodes, pv, reading, paths } or null if no legal move.
    */
   Engine.prototype.think = function (opts) {
@@ -558,8 +559,14 @@
     this.killers = [];
     this.nodes = 0;
     this.stop = false;
-    var started = Date.now(), time = opts.timeMs || 1000;
+    var started = Date.now(), time = opts.timeMs || 1000, soft = 0, steady = 0, last = 0;
     this.deadline = started + time;
+    if (opts.clockMs != null) {
+      // a thirtieth of what is left plus most of the increment, never near the whole clock
+      soft = Math.max(20, Math.min(opts.clockMs / 8, opts.clockMs / 30 + (opts.incMs || 0) * 0.7));
+      time = soft;
+      this.deadline = started + Math.max(20, Math.min(opts.clockMs / 5, soft * 3));
+    }
     this.nodeLimit = opts.nodes || Infinity;
 
     var best = legal[0], score = 0, reached = 0, d;
@@ -575,10 +582,15 @@
       }
       // a partly searched iteration still counts if it found a better move above the window floor
       if (this.stop) { if (this.rootMove && d > 1 && lo === -INF) best = this.rootMove; break; }
+      var drop = d > 1 ? score - s : 0;
       score = s; reached = d;
       if (this.rootMove) best = this.rootMove;
       if (legal.length === 1 || Math.abs(score) > MATE_IN) break;
-      if (!opts.depth && !opts.nodes && Date.now() - started > time * 0.55) break;
+      steady = best === last ? steady + 1 : 0;
+      last = best;
+      // spend longer when the choice is still changing or the score has fallen, less when settled
+      var want = !soft ? 1 : drop > 30 ? 1.8 : steady === 0 ? 1.4 : steady >= 4 ? 0.5 : 1;
+      if (!opts.depth && !opts.nodes && Date.now() - started > time * want * 0.55) break;
     }
     var pv = this.line(best, 3);
     var result = { move: uci(best), score: score, depth: reached, nodes: this.nodes, pv: pv, ms: Date.now() - started };
@@ -586,6 +598,58 @@
     if (opts.paths) result.paths = this.paths(legal, best, score, Math.max(1, Math.min(reached - 2, 5)), Math.max(60, time * 0.25));
     return result;
   };
+
+  /*
+   * How likely each reply of the side to move is, as axrlen reads it: every legal
+   * move is searched to the same depth and the scores are turned into weights.
+   * These are axrlen's estimates, not anything the opponent reports.
+   * opts: { fen, moves, timeMs, depth } -> { depth, moves: [{ move, score, p }] }
+   */
+  Engine.prototype.predict = function (opts) {
+    opts = opts || {};
+    var pos = this.pos = new Position(opts.fen || START);
+    (opts.moves || []).forEach(function (t) {
+      var m = pos.parse(t);
+      if (!m) throw new Error('illegal move in history: ' + t);
+      pos.make(m);
+    });
+    var legal = pos.legalMoves();
+    if (!legal.length) return null;
+    this.weights = NEUTRAL;
+    this.reset();
+    this.killers = [];
+    this.nodes = 0;
+    this.stop = false;
+    this.nodeLimit = Infinity;
+    this.deadline = Date.now() + (opts.timeMs || 400);
+    var done = null, reached = 0, d, i;
+    for (d = 1; d <= (opts.depth || 6) && !this.stop; d++) {
+      var row = [];
+      for (i = 0; i < legal.length; i++) {
+        pos.make(legal[i]);
+        var s = -this.search(d - 1, -INF, INF, 1, true);
+        pos.unmake();
+        if (this.stop) break;
+        row.push({ move: uci(legal[i]), score: s });
+      }
+      // only a depth at which every move was searched is comparable
+      if (row.length === legal.length) { done = row; reached = d; }
+    }
+    if (!done) done = legal.map(function (m) { return { move: uci(m), score: 0 }; });
+    return { depth: reached, moves: weigh(done, PREDICT_T) };
+  };
+
+  function weigh(row, t) {
+    var top = -Infinity, sum = 0;
+    row.forEach(function (e) { top = Math.max(top, e.score); });
+    var out = row.map(function (e) {
+      var w = Math.exp((e.score - top) / t);
+      sum += w;
+      return { move: e.move, score: e.score, w: w };
+    });
+    return out.map(function (e) { return { move: e.move, score: e.score, p: e.w / sum }; })
+      .sort(function (a, b) { return b.p - a.p; });
+  }
 
   // Golden brown, white and red: the chosen move and the next two candidates.
   Engine.prototype.paths = function (legal, best, score, depth, budget) {
@@ -627,7 +691,9 @@
     };
   };
 
-  var api = { Engine: Engine, Position: Position, evaluate: evaluate, uci: uci, ARCHETYPES: ARCHETYPES, START: START, MATE_IN: MATE_IN };
+  var PREDICT_T = 55; // centipawns; between the best fits against Stockfish 2000 (75) and full (35), see tools/calibrate.js
+
+  var api = { weigh: weigh, Engine: Engine, Position: Position, evaluate: evaluate, uci: uci, ARCHETYPES: ARCHETYPES, START: START, MATE_IN: MATE_IN };
   root.AureonAxrlen = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);
