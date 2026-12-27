@@ -56,7 +56,8 @@
   var HEX = /^#[0-9a-fA-F]{6}$/;
   var MODES = { classic: 2, ffa: 4, teams: 4, relay: 2, handbrain: 2 };
   var VARIANTS = { standard: 1, chess960: 1, threecheck: 1, koth: 1, dice: 1, armageddon: 1, duck: 1 };
-  var CTRLS = { human: 1, bot1: 1, bot2: 1, bot3: 1, bot4: 1, bot5: 1 };
+  var CTRLS = { human: 1, bot1: 1, bot2: 1, bot3: 1, bot4: 1, bot5: 1,
+    'axrlen-v12': 1, 'axrlen-style': 1, 'sf-1320': 1, 'sf-1600': 1, 'sf-2000': 1, 'sf-2600': 1, 'sf-max': 1 };
   var TIMES = { none: 1, '1+0': 1, '3+2': 1, '5+0': 1, '10+0': 1, '15+10': 1, '30+0': 1, custom: 1 };
   var ODDS = { none: 1, pawn: 1, knight: 1, rook: 1, queen: 1 };
   function has(o, k) { return typeof k === 'string' && Object.prototype.hasOwnProperty.call(o, k); }

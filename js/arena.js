@@ -22,10 +22,10 @@
   var board = new Board($('board'), {});
   var match = null, worker = null, inline = null, jobId = 0;
 
-  AurumBots.LIST.forEach(function (b) {
+  AurumBots.LIST.forEach(function (b, i) {
     ['botA', 'botB'].forEach(function (id) {
       var o = document.createElement('option');
-      o.value = b.id; o.textContent = b.name;
+      o.value = b.id; o.textContent = (i + 1) + '. ' + b.name;
       $(id).appendChild(o);
     });
   });
@@ -148,6 +148,7 @@
     box.textContent = '';
     box.appendChild(named(el('p', ''), 'by ' + who, who));
     box.appendChild(el('p', r.stage + ' · ' + r.archetype + ': ' + r.trait));
+    if (res.opponent) box.appendChild(el('p', 'opponent read as ' + res.opponent.archetype + ' (' + res.opponent.stage + ', from ' + res.opponent.moves + ' of its moves)'));
     box.appendChild(el('p', 'verdict: ' + r.verdict + ' (depth ' + res.depth + ', ' + res.nodes.toLocaleString() + ' positions)'));
     box.appendChild(el('p', 'white case: pressure ' + r.white.pressure + ', mobility ' + r.white.mobility));
     box.appendChild(el('p', 'black case: pressure ' + r.black.pressure + ', mobility ' + r.black.mobility));

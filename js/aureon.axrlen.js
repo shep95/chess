@@ -592,11 +592,126 @@
       var want = !soft ? 1 : drop > 30 ? 1.8 : steady === 0 ? 1.4 : steady >= 4 ? 0.5 : 1;
       if (!opts.depth && !opts.nodes && Date.now() - started > time * want * 0.55) break;
     }
+    var seen = null;
+    if (opts.foresee) {
+      seen = profile(opts.fen, opts.moves)(pos.side ^ 1);
+      var f = this.foresee(legal, best, score, reached, seen, Math.max(40, time * 0.3));
+      best = f.move;
+    }
     var pv = this.line(best, 3);
     var result = { move: uci(best), score: score, depth: reached, nodes: this.nodes, pv: pv, ms: Date.now() - started };
     result.reading = this.reading(arch, score, pv);
+    if (seen) result.opponent = seen;
     if (opts.paths) result.paths = this.paths(legal, best, score, Math.max(1, Math.min(reached - 2, 5)), Math.max(60, time * 0.25));
     return result;
+  };
+
+  /*
+   * axrlen v1/v2: take the data (the opponent's moves so far), organise it into an
+   * archetype, read its stage, and use that to predict its next move. The habits
+   * are how much more often it captured, checked, advanced or retreated than a
+   * random legal move would have.
+   */
+  var HABITS = ['capture', 'check', 'advance', 'retreat'];
+  function habits(pos, m) {
+    var from = m & 127, to = (m >> 7) & 127, dir = (to >> 4) - (from >> 4);
+    if (pos.side) dir = -dir;
+    var capture = pos.board[to] || ((m >> 17) & 7) === F_EP ? 1 : 0, check = 0;
+    if (pos.make(m)) { check = pos.inCheck() ? 1 : 0; pos.unmake(); }
+    return [capture, check, dir > 0 ? 1 : 0, dir < 0 ? 1 : 0];
+  }
+  function profile(fen, moves) {
+    var pos = new Position(fen || START), list = moves || [], sides = [], i, j;
+    var replay = new Position(fen || START);
+    list.forEach(function (t) { sides.push(replay.side); replay.make(replay.parse(t)); });
+    var them = replay.side ^ 1; // the side that is not to move after these moves
+    return function (side) {
+      pos = new Position(fen || START);
+      var seen = [0, 0, 0, 0], usual = [0, 0, 0, 0], n = 0;
+      list.forEach(function (t, at) {
+        var m = pos.parse(t);
+        if (sides[at] === side) {
+          var legal = pos.legalMoves(), mine = habits(pos, m);
+          for (i = 0; i < legal.length; i++) {
+            var h = habits(pos, legal[i]);
+            for (j = 0; j < 4; j++) usual[j] += h[j] / legal.length;
+          }
+          for (j = 0; j < 4; j++) seen[j] += mine[j];
+          n++;
+        }
+        pos.make(m);
+      });
+      var bias = seen.map(function (v, k) { return n ? (v - usual[k]) / n : 0; });
+      var name = 'owl';
+      if (bias[0] + bias[1] > 0.12) name = 'hawk';
+      else if (bias[3] > 0.08) name = 'tortoise';
+      else if (bias[2] > 0.08) name = 'wolf';
+      var phase = branches(pos, NEUTRAL).phase;
+      if (name === 'owl' && phase <= 10) name = 'ox';
+      return { archetype: name, stage: stageOf(phase, list.length), moves: n, bias: bias, trust: n / (n + 8) };
+    };
+  }
+  var HABIT_PULL = 60; // centipawns of weight a fully expressed habit adds to a reply
+
+  // Every legal move of the current position searched to `depth`; returns null if out of time.
+  Engine.prototype.scoreAll = function (legal, depth, ply) {
+    var pos = this.pos, row = [], i;
+    for (i = 0; i < legal.length; i++) {
+      pos.make(legal[i]);
+      var s = -this.search(depth - 1, -INF, INF, ply + 1, true);
+      pos.unmake();
+      if (this.stop) return null;
+      row.push({ move: uci(legal[i]), m: legal[i], score: s });
+    }
+    return row;
+  };
+
+  // Lean the weights of `row` (moves of the side to move) toward that side's habits.
+  Engine.prototype.lean = function (row, prof) {
+    var pos = this.pos;
+    return weigh(row.map(function (e) {
+      var h = habits(pos, e.m), extra = 0;
+      for (var j = 0; j < 4; j++) extra += prof.bias[j] * h[j];
+      return { move: e.move, score: e.score, lean: e.score + extra * HABIT_PULL * prof.trust };
+    }), PREDICT_T);
+  };
+
+  /*
+   * Among moves as good as the best (within MARGIN, checked at nearly full depth),
+   * pick the one whose predicted replies leave us best off on average: cause, the
+   * likely effect, then what follows.
+   */
+  var MARGIN = 15;
+  Engine.prototype.foresee = function (legal, best, score, depth, prof, budget) {
+    var pos = this.pos, self = this;
+    var none = { move: best, changed: false };
+    if (depth < 4 || legal.length < 2 || Math.abs(score) > MATE_IN) return none;
+    this.stop = false; this.nodes = 0; this.nodeLimit = Infinity; this.deadline = Date.now() + budget;
+    var near = [best], i;
+    for (i = 0; i < legal.length && near.length < 4; i++) {
+      if (legal[i] === best) continue;
+      pos.make(legal[i]);
+      var s = -this.search(depth - 2, -(score - MARGIN), -(score - MARGIN - 1), 1, true);
+      pos.unmake();
+      if (this.stop) return none;
+      if (s >= score - MARGIN) near.push(legal[i]);
+    }
+    if (near.length < 2) return none;
+    var pick = best, top = -INF;
+    for (i = 0; i < near.length; i++) {
+      pos.make(near[i]);
+      var replies = pos.legalMoves(), ev = null;
+      var row = replies.length ? self.scoreAll(replies, Math.max(1, depth - 4), 1) : null;
+      if (row) {
+        var odds = self.lean(row, prof), by = {};
+        row.forEach(function (e) { by[e.move] = e.score; });
+        ev = odds.reduce(function (t, o) { return t - o.p * by[o.move]; }, 0);
+      }
+      pos.unmake();
+      if (this.stop) return none;
+      if (ev !== null && ev > top) { top = ev; pick = near[i]; }
+    }
+    return { move: pick, changed: pick !== best };
   };
 
   /*
@@ -624,26 +739,22 @@
     this.deadline = Date.now() + (opts.timeMs || 400);
     var done = null, reached = 0, d, i;
     for (d = 1; d <= (opts.depth || 6) && !this.stop; d++) {
-      var row = [];
-      for (i = 0; i < legal.length; i++) {
-        pos.make(legal[i]);
-        var s = -this.search(d - 1, -INF, INF, 1, true);
-        pos.unmake();
-        if (this.stop) break;
-        row.push({ move: uci(legal[i]), score: s });
-      }
       // only a depth at which every move was searched is comparable
-      if (row.length === legal.length) { done = row; reached = d; }
+      var row = this.scoreAll(legal, d, 0);
+      if (row) { done = row; reached = d; }
     }
-    if (!done) done = legal.map(function (m) { return { move: uci(m), score: 0 }; });
-    return { depth: reached, moves: weigh(done, PREDICT_T) };
+    if (!done) done = legal.map(function (m) { return { move: uci(m), m: m, score: 0 }; });
+    if (!opts.profile) return { depth: reached, moves: weigh(done, PREDICT_T) };
+    var seen = profile(opts.fen, opts.moves)(pos.side);
+    return { depth: reached, moves: this.lean(done, seen), opponent: seen };
   };
 
   function weigh(row, t) {
     var top = -Infinity, sum = 0;
-    row.forEach(function (e) { top = Math.max(top, e.score); });
+    function val(e) { return e.lean === undefined ? e.score : e.lean; }
+    row.forEach(function (e) { top = Math.max(top, val(e)); });
     var out = row.map(function (e) {
-      var w = Math.exp((e.score - top) / t);
+      var w = Math.exp((val(e) - top) / t);
       sum += w;
       return { move: e.move, score: e.score, w: w };
     });

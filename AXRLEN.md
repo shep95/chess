@@ -62,6 +62,22 @@ The arena weighs every reply with a shallow search. Measured with `tools/calibra
 first pick matched Stockfish's move 31% of the time (set to 2000, 147 positions) and 45%
 (full strength, 163 positions); it was in the top three 56% and 68% of the time.
 
+## Ranking and the v1+v2 bot, 27 December 2026
+
+Order used in the menus, weakest first: Aurum Beginner, Aurum Casual, Stockfish 1320, Aurum Club,
+Aurum Master, Stockfish 1600, Stockfish 2000, archetype-weighted, sharma aureon elion, v1+v2,
+Stockfish 2600, Stockfish full. Matches of 6 to 24 games at 200-300 ms a move in Node, so
+neighbouring places are uncertain. Results (wins-draws-losses of the first named):
+
+- Casual v Beginner 8-0-0; Club v Casual 7-0-1; Master v Club 4-3-1
+- Casual v SF1320 2-1-5; Club v SF1320 6-0-2; Master v SF1320 5-1-2; Master v SF1600 3-1-4; SF1600 v SF1320 4-0-2
+- aureon v SF2000 11-0-1; aureon v SF2600 1-2-5; archetype-weighted v aureon 2-4-2
+- v1+v2 v SF2000 12-0-0; v1+v2 v aureon 6-9-9 (no measurable gain)
+
+v1+v2 reads the opponent's habits as an archetype and stage, weighs its likely replies, and chooses
+among moves within 0.15 pawns of the best. The habit profile did not improve move prediction:
+first pick right 55/169 both with and without it (SF2000), 95/221 both (full strength).
+
 ## What it is not
 
 It is not the strongest chess engine in existence. Stockfish is far stronger. No rating has been
