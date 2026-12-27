@@ -13,6 +13,12 @@
   function xy(s) { return [s.charCodeAt(0) - 97, +s[1] - 1]; }
   function botName(id) { return AurumBots.LIST.filter(function (b) { return b.id === id; })[0].name; }
 
+  // The two sides of a match by name; when both are the same bot they get A and B.
+  function label(isA) {
+    var m = match, id = isA ? m.a : m.b;
+    return botName(id) + (m.a === m.b ? (isA ? ' A' : ' B') : '');
+  }
+
   var board = new Board($('board'), {});
   var match = null, worker = null, inline = null, jobId = 0;
 
@@ -58,9 +64,10 @@
     if (cls) n.className = cls;
     return n;
   }
-  function showReading(res) {
+  function showReading(res, who) {
     var r = res.reading, box = $('reading');
     box.textContent = '';
+    box.appendChild(el('p', 'by ' + who));
     box.appendChild(el('p', r.stage + ' · ' + r.archetype + ': ' + r.trait));
     box.appendChild(el('p', 'verdict: ' + r.verdict + ' (depth ' + res.depth + ', ' + res.nodes.toLocaleString() + ' positions)'));
     box.appendChild(el('p', 'white case: pressure ' + r.white.pressure + ', mobility ' + r.white.mobility));
@@ -72,8 +79,8 @@
 
   function scoreText() {
     var m = match;
-    $('score').textContent = botName(m.a) + ' ' + m.points[0] + ' – ' + m.points[1] + ' ' + botName(m.b);
-    $('record').textContent = m.wins + ' wins, ' + m.draws + ' draws, ' + m.losses + ' losses for ' + botName(m.a) +
+    $('score').textContent = label(true) + ' ' + m.points[0] + ' – ' + m.points[1] + ' ' + label(false);
+    $('record').textContent = m.wins + ' wins, ' + m.draws + ' draws, ' + m.losses + ' losses for ' + label(true) +
       ' after ' + m.played + ' of ' + m.total + ' games';
   }
 
@@ -86,8 +93,8 @@
       m.chess.move({ from: mv.slice(0, 2), to: mv.slice(2, 4) });
       m.moves.push(mv);
     });
-    $('whiteName').textContent = botName(m.aWhite ? m.a : m.b) + ' (white)';
-    $('blackName').textContent = botName(m.aWhite ? m.b : m.a) + ' (black)';
+    $('whiteName').textContent = '○ White: ' + label(m.aWhite);
+    $('blackName').textContent = '● Black: ' + label(!m.aWhite);
     $('moves').textContent = m.chess.history().join(' ');
     board.setup(8, 0, function () { return true; });
     draw(m.chess, null);
@@ -109,17 +116,19 @@
     if (!m || m.paused || m.thinking) return;
     var turnA = (m.chess.turn() === 'w') === m.aWhite, bot = turnA ? m.a : m.b, id = ++jobId;
     m.thinking = true;
-    $('status').textContent = 'Game ' + (m.played + 1) + ': ' + botName(bot) + ' is thinking…';
+    $('whiteName').classList.toggle('turn', m.chess.turn() === 'w');
+    $('blackName').classList.toggle('turn', m.chess.turn() === 'b');
+    $('status').textContent = 'Game ' + (m.played + 1) + ': ' + label(turnA) + ' is thinking…';
     ask({ id: id, bot: bot, moves: m.moves.slice(), timeMs: m.time, paths: bot.indexOf('axrlen') === 0 }, function (res) {
       if (match !== m || id !== jobId) return;
       m.thinking = false;
-      if (!res) { $('status').textContent = 'Match stopped: ' + botName(bot) + ' failed to move.'; end(); return; }
+      if (!res) { $('status').textContent = 'Match stopped: ' + label(turnA) + ' failed to move.'; end(); return; }
       m.chess.move({ from: res.move.slice(0, 2), to: res.move.slice(2, 4), promotion: res.move[4] });
       m.moves.push(res.move);
       draw(m.chess, res.move);
       $('moves').textContent = m.chess.history().join(' ');
       $('moves').scrollTop = 1e6;
-      if (res.reading) showReading(res);
+      if (res.reading) showReading(res, label(turnA));
       var v = verdictOf(m.chess);
       if (v) finish(v);
       else setTimeout(step, 250);
@@ -132,7 +141,7 @@
     if (aPoints === 1) m.wins++; else if (aPoints === 0) m.losses++; else m.draws++;
     m.played++;
     scoreText();
-    var text = 'Game ' + m.played + ': ' + (v.winner ? (v.winner === 'w' ? 'white' : 'black') + ' wins by ' : 'draw by ') + v.why + '.';
+    var text = 'Game ' + m.played + ': ' + (v.winner ? label((v.winner === 'w') === m.aWhite) + ' (' + (v.winner === 'w' ? 'white' : 'black') + ') wins by ' : 'draw by ') + v.why + '.';
     $('status').textContent = text;
     if (m.played >= m.total) { $('status').textContent = text + ' Match over.'; end(); return; }
     setTimeout(function () { if (match === m) { m.pending = true; if (!m.paused) { m.pending = false; newGame(); } } }, 1800);

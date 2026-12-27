@@ -172,12 +172,26 @@
     show('setup');
   }
 
+  // Computer players in two-seat games are named after the bot, so it is clear who is who.
+  var BOT_NAMES = { bot1: 'Aurum Beginner', bot2: 'Aurum Casual', bot3: 'Aurum Club', bot4: 'Aurum Master', bot5: 'aureon.axrlen' };
+  var AUTO_NAME = /^(White|Black|Player.*|(Aurum )?Bot (White|Black)|(Aurum (Beginner|Casual|Club|Master)|aureon\.axrlen)( (White|Black))?)$/;
+  function nameBots(setup) {
+    var m = MODES[setup.mode];
+    if (m.four) return;
+    setup.players.forEach(function (p, i) {
+      if (p.ctrl === 'human' || !AUTO_NAME.test(p.name)) return;
+      var twin = setup.players.some(function (o, j) { return j !== i && o.ctrl === p.ctrl; });
+      p.name = BOT_NAMES[p.ctrl] + (twin ? ' ' + m.seats[i] : '');
+    });
+  }
+
   function ctrlOptions(mode) {
     return [['human', 'Human']].concat(!MODES[mode].four ? CLASSIC_BOTS : FOUR_BOTS);
   }
 
   function renderSetup() {
     var s = app.setupDraft, mode = s.mode, m = MODES[mode];
+    nameBots(s);
     var dl = $('#profileNames');
     dl.innerHTML = Store.profileNames().map(function (n) { return '<option value="' + esc(n) + '">'; }).join('');
 
@@ -212,11 +226,10 @@
       });
       sel.addEventListener('change', function () {
         p.ctrl = sel.value;
-        if (p.ctrl !== 'human' && /^(White|Black|Red|Blue|Yellow|Green|Player.*)$/.test(p.name)) {
-          p.name = (mode === 'classic' ? 'Aurum ' : '') + 'Bot ' + m.seats[i];
-          name.value = p.name;
-        } else if (p.ctrl === 'human' && /Bot /.test(p.name)) {
-          p.name = m.seats[i]; name.value = p.name;
+        if (p.ctrl !== 'human' && m.four && /^(Red|Blue|Yellow|Green|Player.*)$/.test(p.name)) {
+          p.name = 'Bot ' + m.seats[i];
+        } else if (p.ctrl === 'human' && (/Bot /.test(p.name) || (!m.four && AUTO_NAME.test(p.name)))) {
+          p.name = m.seats[i];
         }
         renderSetup();
       });

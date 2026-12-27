@@ -5,7 +5,8 @@ body.arena-page { overflow: auto; height: auto; min-height: 100vh; }
 .arena { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 14px; padding: 0 14px 20px; max-width: 1100px; margin: 0 auto; position: relative; z-index: 1; }
 .arena-board { display: flex; flex-direction: column; align-items: center; gap: 8px; }
 .board-holder { width: min(100%, calc(100vh - 190px)); min-width: 260px; }
-.name-row { color: var(--gold-hi); }
+.name-row { color: var(--gold-hi); padding: 4px 14px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); }
+.name-row b.turn::after { content: ' · to move'; font-weight: 400; color: var(--muted); }
 .arena-side { display: flex; flex-direction: column; gap: 12px; }
 .arena-side select { display: block; width: 100%; margin-top: 4px; background: rgba(0,0,0,.25); border: 1px solid var(--line); border-radius: 10px; padding: 8px; }
 .arena-side .field { display: block; }
